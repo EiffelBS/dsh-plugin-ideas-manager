@@ -364,7 +364,7 @@ function Activity({ stats }: { stats: IdeasStats }) {
     next = Math.max(0, Math.min(days.length - 1, next))
     setActiveIndex(next)
     requestAnimationFrame(() => {
-      document.getElementById(`health-heat-${days[next]?.date ?? ''}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      document.getElementById(`health-heat-${days[next]?.date ?? ''}`)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
     })
   }
   return (

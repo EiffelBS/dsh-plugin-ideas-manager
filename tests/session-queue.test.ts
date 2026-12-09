@@ -544,6 +544,91 @@ describe('resolveSessionLauncher', () => {
     ])
   })
 
+  it('reads the catalog from remote.models and selects through remote.session (Host >= 0.2.3-alpha.3)', async () => {
+    // The alpha split: the catalog moved off `remote.session` onto
+    // `remote.models.catalog`, while selection stayed on `remote.session`.
+    // A combined "model source" no longer exists, so each half must resolve
+    // on its own — catalog from models, selection from session.
+    const selected: Array<{ sessionId?: string; provider?: string; model?: string }> = []
+    const controller = {
+      create: async (): Promise<string> => 's-alpha',
+      scope: () => ({}),
+      sessionOf: (ctx: unknown): unknown => ({
+        prompt: async () => ({ ok: true, value: { accepted: true } }),
+      }),
+    }
+    const launcher = resolveSessionLauncher({
+      get: () => controller,
+      remote: {
+        models: {
+          catalog: async () => ({
+            ok: true,
+            value: { groups: [{ id: 'p1', name: 'Provider One', models: [{ id: 'm1', name: 'Model A' }] }] },
+          }),
+        },
+        session: {
+          selectModel: async (sel: { sessionId: string; provider: string; model: string }): Promise<{ ok: boolean; value: { selected: unknown } }> => {
+            selected.push(sel)
+            return { ok: true, value: { selected: sel } }
+          },
+        },
+      },
+    }) as SessionLauncher
+    expect(await launcher.listModels()).toEqual([
+      { provider: 'p1', model: 'm1', label: 'Provider One · Model A' },
+    ])
+    const result = await launcher.launch({
+      workspaceId: 'w', workspaceTitle: 'T', title: 'x', body: '', tags: [],
+      model: { provider: 'p1', model: 'm1', label: 'Provider One · Model A' },
+    })
+    expect(result).toEqual({ accepted: true })
+    expect(selected).toEqual([{ sessionId: 's-alpha', provider: 'p1', model: 'm1' }])
+  })
+
+  it('prefers remote.models.catalog over the legacy remote.session.modelCatalog', async () => {
+    const controller = {
+      create: async (): Promise<string> => 's',
+      scope: () => ({}),
+      sessionOf: () => undefined,
+    }
+    const catalogOf = (id: string): unknown => ({
+      ok: true,
+      value: { groups: [{ id: 'p', name: id, models: [{ id: 'm', name: id }] }] },
+    })
+    const launcher = resolveSessionLauncher({
+      get: () => controller,
+      remote: {
+        models: { catalog: async () => catalogOf('New') as never },
+        session: { modelCatalog: async () => catalogOf('Legacy') as never },
+      },
+    }) as SessionLauncher
+    expect(await launcher.listModels()).toEqual([
+      { provider: 'p', model: 'm', label: 'New · New' },
+    ])
+  })
+
+  it('falls back to the legacy remote.session.modelCatalog when remote.models is absent', async () => {
+    const controller = {
+      create: async (): Promise<string> => 's',
+      scope: () => ({}),
+      sessionOf: () => undefined,
+    }
+    const launcher = resolveSessionLauncher({
+      get: () => controller,
+      remote: {
+        session: {
+          modelCatalog: async () => ({
+            ok: true,
+            value: { groups: [{ id: 'p', name: 'Legacy', models: [{ id: 'm', name: 'Legacy Model' }] }] },
+          }),
+        },
+      },
+    }) as SessionLauncher
+    expect(await launcher.listModels()).toEqual([
+      { provider: 'p', model: 'm', label: 'Legacy · Legacy Model' },
+    ])
+  })
+
   it('passes the chosen reasoning effort to selectModel on the fresh session', async () => {
     const selected: Array<{ sessionId?: string; provider?: string; model?: string; reasoningEffort?: string }> = []
     const controller = {

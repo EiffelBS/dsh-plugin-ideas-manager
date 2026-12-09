@@ -6,6 +6,22 @@ end-to-end API contract lives in [`SKILL.md`](SKILL.md).
 
 Versions before 0.3.0 predate this file.
 
+## 0.13.1 - 2026-12-10
+
+### Added
+
+- **DSH 0.2.3 alpha compatibility.** The model picker now reads the catalog
+  from `remote.models.catalog` on Hosts >= 0.2.3-alpha.3, falling back to the
+  legacy `remote.session.modelCatalog` on older Hosts; selection keeps using
+  `remote.session.selectModel`. React 19 is supported alongside React 18
+  (`^18.2.0 || ^19.3.1`), matching the alpha Web/Desktop shells.
+
+### Fixed
+
+- **Heatmap keyboard navigation no longer assumes `scrollIntoView` exists.**
+  The day-scroll call is guarded, so embedded WebViews without it cannot throw
+  from the animation-frame callback.
+
 ## 0.13.0 - 2026-11-26
 
 ### Added

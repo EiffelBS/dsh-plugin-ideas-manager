@@ -28,8 +28,11 @@ import { createIdeasBoardService, IDEAS_BOARD_SERVICE } from './deeplink-service
  * controller and the typed remote namespaces are up; the board still works
  * without them (ledger-derived workspace ids only, scope-or-generic capture
  * default). `remote` / `remote.session` are required so the model picker can
- * read the Host catalog and select a model; without them the AI capture stays
- * functional but the model selector is hidden. `slots` is the shell slot
+ * select a model; without them the AI capture stays functional but the model
+ * selector is hidden. The catalog itself is probed, never injected:
+ * `remote.models.catalog` on Host >= 0.2.3-alpha.3, the legacy
+ * `remote.session.modelCatalog` before — injecting `remote.models` would keep
+ * this client from ever applying on an older Host that lacks the namespace. `slots` is the shell slot
  * registry (settings.section...): cordis REFUSES ctx.slots access without the
  * declaration ("cannot get property without inject") — same inject the Side
  * card plugin declares; the web shell bundle provides the service.

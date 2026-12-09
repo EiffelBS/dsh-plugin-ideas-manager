@@ -6,7 +6,7 @@
                      "dsh",
                      "dsh-plugin"
                  ],
-    "version":  "0.13.0",
+    "version":  "0.13.1",
     "type":  "module",
     "main":  "lib/index.js",
     "types":  "lib/types/index.d.ts",
@@ -45,8 +45,8 @@
             },
     "peerDependencies":  {
                              "@deepseek-ai/cordis":  "^4.0.2",
-                             "react":  "^18.2.0",
-                             "react-dom":  "^18.2.0"
+                             "react":  "^18.2.0 || ^19.3.1",
+                             "react-dom":  "^18.2.0 || ^19.3.1"
                          },
     "dependencies":  {
                          "schemastery":  "^3.18.0"
@@ -56,11 +56,11 @@
                             "@deepseek-ai/dsh-host-webserver":  "^0.1.5-rc.1",
                             "@deepseek-ai/dsh-system-prompt":  "^0.1.5-rc.1",
                             "@types/node":  "^22.20.0",
-                            "@types/react":  "~18.3.1",
-                            "@types/react-dom":  "^18.3.5",
+                            "@types/react":  "~19.3",
+                            "@types/react-dom":  "~19.3",
                             "jsdom":  "^26.1.0",
-                            "react":  "^18.3.1",
-                            "react-dom":  "^18.3.1",
+                            "react":  "^19.3.1",
+                            "react-dom":  "^19.3.1",
                             "tsdown":  "0.22.2",
                             "typescript":  "~5.7.2",
                             "vitest":  "^3.0.0"

@@ -251,15 +251,14 @@ interface DshSessionsController {
      * optional so the face stays compatible with both Host definitions.
      */
     retainAgentScope?(id: string): RetainedAgentScope | undefined;
-    /** Optional Host model catalog (the `remote.session.modelCatalog` RPC). */
-    modelCatalog?(): Promise<{
-        ok: boolean;
-        value?: DshModelCatalog;
-        error?: {
-            code?: string;
-            message?: string;
-        };
-    }>;
+    /**
+     * Optional Host model catalog. On Host <= 0.2.2-rc.5 this is the
+     * `remote.session.modelCatalog` RPC; from 0.2.3-alpha.3 the catalog moved to
+     * `remote.models.catalog` (see {@link DshModelsRemote}) and this face loses
+     * the method. Both spellings are probed — never injected — so one build
+     * serves every Host in the supported range.
+     */
+    modelCatalog?(): Promise<ModelCatalogResult>;
     /** Optional Session-local model selection (the `remote.session.selectModel` RPC). */
     selectModel?(selection: {
         sessionId: string;
@@ -318,17 +317,36 @@ interface DshModelCatalog {
     };
     groups?: readonly DshModelGroup[];
 }
+/** One generated-Remote answer envelope, shared by both catalog spellings. */
+type ModelCatalogResult = {
+    ok: boolean;
+    value?: DshModelCatalog;
+    error?: {
+        code?: string;
+        message?: string;
+    };
+};
+/**
+ * The `remote.models` namespace (Host >= 0.2.3-alpha.3): `catalog()` is the
+ * deployment model catalog the legacy `remote.session.modelCatalog` used to
+ * serve. Probed defensively and never injected, so a Host that predates the
+ * namespace simply falls through to the legacy spelling.
+ */
+interface DshModelsRemote {
+    catalog?: () => Promise<ModelCatalogResult>;
+}
 /**
  * The cordis client context this plugin runs under. Only the pieces the model
  * picker needs are typed here: the `sessions` service (create/scope/sessionOf)
- * and, as a fallback source for the model catalog, the generated `remote.session`
- * namespace — the official client surface a selector uses (`modelCatalog` /
- * `selectModel`). Both are consumed defensively.
+ * and the generated Remote namespaces — `remote.models` for the catalog on
+ * Host >= 0.2.3-alpha.3, `remote.session` for selection (and, on older Hosts,
+ * the catalog). All are consumed defensively.
  */
 interface LauncherClientContext {
     get(name: string): unknown;
     remote?: {
         session?: Partial<DshSessionsController>;
+        models?: DshModelsRemote;
     };
 }
 /**
@@ -411,11 +429,13 @@ export declare function pickModelTarget(choices: readonly ModelChoice[], target:
  * A deployment whose shell serves no navigation face still launches the
  * analysis; the human then finds the session in the session tree, as before.
  *
- * The model picker is best-effort: the catalog and selection come from the
- * same `sessions` face when it also carries `modelCatalog`/`selectModel`,
- * otherwise from the generated `remote.session` namespace (the official
- * selector surface). When neither is available the picker hides and the
- * analysing session uses its Host default.
+ * The model picker is best-effort, and its two halves are resolved
+ * INDEPENDENTLY because the Hosts split them at different times: the catalog
+ * lives on `remote.models.catalog` from 0.2.3-alpha.3 (legacy:
+ * `remote.session.modelCatalog`, or the same face on the `sessions` service),
+ * while selection stays on `remote.session.selectModel`. When a half is
+ * unavailable the picker hides or the launch keeps the session default; the
+ * AI capture itself never depends on either.
  */
 export declare function resolveSessionLauncher(ctx: LauncherClientContext, reveal?: SessionReveal): SessionLauncher | undefined;
 export {};
