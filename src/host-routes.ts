@@ -60,15 +60,23 @@ const SYNC_CONFLICT_CODES = new Set<IdeasSyncErrorCode>([
 ])
 
 /**
- * Harness browser-auth cookie prefix (dsh-client-connection): the
- * authority-bound signed cookie the Host mints in exchange for its launch
- * token. dsh-web's remote channel redeems that token before re-issuing paired
- * traffic to 127.0.0.1 (packages/dsh-remote-web-ui/src/inner-auth.ts), and the
- * official DSH Desktop shell keeps its own copy from the same exchange and
- * attaches it to every request it forwards for the dsh-app://app/ page. The
- * two constants describe one fact and move together.
+ * Harness browser-auth cookie names, by Host generation:
+ *
+ *  - `dsh-auth-<authority>` (Host <= 0.2.x): the authority-bound signed cookie
+ *    the Host mints in exchange for its launch token (dsh-client-connection).
+ *    dsh-web's remote channel redeems that token before re-issuing paired
+ *    traffic to 127.0.0.1, and the Desktop shell attached the same cookie to
+ *    every request it forwarded for the dsh-app://app/ page.
+ *  - `dsh-desktop-session` (Host >= 0.3.0): the Electron main process generates
+ *    a per-HOST secret, hands it to its owned Host out of band, and attaches
+ *    `dsh-desktop-session=<secret>` to every forwarded request (the shell also
+ *    deletes any legacy `dsh-auth-*` cookies from its store).
+ *
+ * Both name the same fact — a credential only a local application holds — so
+ * they are accepted together and either generation keeps working.
  */
 const BROWSER_AUTH_COOKIE_PREFIX = 'dsh-auth-'
+const DESKTOP_SESSION_COOKIE_NAME = 'dsh-desktop-session'
 
 /**
  * Whether a Cookie header carries the Host's browser-auth credential. Only an
@@ -79,7 +87,10 @@ const BROWSER_AUTH_COOKIE_PREFIX = 'dsh-auth-'
  */
 function carriesBrowserAuthCookie(header: string | undefined): boolean {
   if (header === undefined) return false
-  return header.split(';').some(segment => segment.trim().startsWith(BROWSER_AUTH_COOKIE_PREFIX))
+  return header.split(';').some(segment => {
+    const name = segment.split('=', 1)[0]?.trim() ?? ''
+    return name === DESKTOP_SESSION_COOKIE_NAME || name.startsWith(BROWSER_AUTH_COOKIE_PREFIX)
+  })
 }
 
 /**

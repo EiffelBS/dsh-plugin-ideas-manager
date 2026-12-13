@@ -15,6 +15,11 @@
  * credential-less request stays refused. The authority checks (loopback socket
  * + loopback Host + cross-site refusal) are unchanged and are covered here too.
  *
+ * Host >= 0.3.0 renamed the credential to `dsh-desktop-session` (the Electron
+ * main process attaches its per-Host secret under that exact name and deletes
+ * legacy `dsh-auth-*` cookies), so both generations are accepted — the first
+ * case below pins the 0.3.0 shape that broke the desktop board with 403s.
+ *
  * Case 1 is the fix; cases 2-4 and 6 are the reasons it is not a hole; case 5
  * is the pre-existing browser path that must keep working.
  */
@@ -31,6 +36,8 @@ import { IDEAS_API_PREFIX } from '../src/protocol.ts'
 
 const STATE = `${IDEAS_API_PREFIX}/state?view=list`
 const HOST_AUTH_COOKIE = 'dsh-auth-x=1'
+/** Host >= 0.3.0 Desktop credential name (exact, not a prefix). */
+const DESKTOP_SESSION_COOKIE = 'dsh-desktop-session=secret'
 
 let dir = ''
 let server: Server | undefined
@@ -115,6 +122,34 @@ describe('browser same-origin marker (DSH Desktop shell)', () => {
     const port = await serve()
     const response = await get(port, { cookie: HOST_AUTH_COOKIE })
     expect(response.status).toBe(200)
+  })
+
+  it('trusts a marker-less request carrying the 0.3.0 desktop-session cookie', async () => {
+    const port = await serve()
+    const response = await get(port, { cookie: DESKTOP_SESSION_COOKIE })
+    expect(response.status).toBe(200)
+  })
+
+  it('trusts the desktop-session cookie wherever it sits in the jar', async () => {
+    const port = await serve()
+    const response = await get(port, { cookie: `theme=dark; ${DESKTOP_SESSION_COOKIE}` })
+    expect(response.status).toBe(200)
+  })
+
+  it('still refuses a merely similar cookie name', async () => {
+    const port = await serve()
+    for (const cookie of ['dsh-desktop-sessionx=1', 'xdsh-desktop-session=1', 'dsh-desktop=1']) {
+      const response = await get(port, { cookie })
+      expect(response.status).toBe(403)
+    }
+  })
+
+  it('keeps the authority checks under the desktop-session cookie', async () => {
+    const port = await serve()
+    const response = await get(port, { host: 'evil.example.com', cookie: DESKTOP_SESSION_COOKIE, 'sec-fetch-site': 'same-origin' })
+    expect(response.status).toBe(403)
+    expect(isTrustedIdeasRequest(fakeRequest({ host: `127.0.0.1:${port}`, cookie: DESKTOP_SESSION_COOKIE }, '203.0.113.7'))).toBe(false)
+    expect(isTrustedIdeasRequest(fakeRequest({ host: `127.0.0.1:${port}`, cookie: DESKTOP_SESSION_COOKIE }, '127.0.0.1'))).toBe(true)
   })
 
   it('trusts the cookie wherever it sits in the jar', async () => {

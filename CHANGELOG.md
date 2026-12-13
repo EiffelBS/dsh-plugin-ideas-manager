@@ -6,6 +6,18 @@ end-to-end API contract lives in [`SKILL.md`](SKILL.md).
 
 Versions before 0.3.0 predate this file.
 
+## Unreleased
+
+### Fixed
+
+- **The board loads again inside DSH Desktop 0.3.0.** The Desktop shell now
+  forwards page requests with a `dsh-desktop-session` cookie instead of the
+  legacy `dsh-auth-*` browser-auth cookie, and carries neither Origin nor
+  Sec-Fetch-Site. The Host route fence now accepts both credential names, so
+  marker-less Desktop requests are trusted again (loopback socket + Host checks
+  unchanged). Before this fix every board operation in Desktop failed with
+  `403 forbidden`; plain-browser use was unaffected.
+
 ## 0.13.1 - 2026-12-10
 
 ### Added
