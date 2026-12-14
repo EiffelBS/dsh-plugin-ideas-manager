@@ -5,10 +5,16 @@
  * `ideas_*` tools of its own) can use to talk to it.
  *
  * Why this exists: the production setup is DSH Desktop, whose Host listens
- * on a DYNAMIC loopback port and writes no port file. Agents that assume a
- * fixed web port (3080 is the historical one) probe the wrong place and
- * report "cannot reach the board". Discovery order here:
+ * on a DYNAMIC loopback port. Agents that assume a fixed web port (3080
+ * is the historical one) probe the wrong place and report "cannot reach
+ * the board". Discovery order here:
  *
+ *   0. the plugin's agent-bridge discovery file
+ *      (`<DSH_HOME>/ideas/agent-bridge.json`, port published by the plugin
+ *      itself; verified with its tokenless health route) — when the bridge
+ *      answers, it is the primary transport for an outside agent: bounded
+ *      reads and envelope writes with the per-host token from the sibling
+ *      token file (the script prints the PATH, never the secret);
  *   1. `DSH_WEB_URL` in the environment (set for shells spawned by DSH);
  *   2. an explicit `--port <n>`;
  *   3. a Windows scan of loopback LISTENING ports (`netstat -ano`),
@@ -17,6 +23,8 @@
  *      read (`GET /api/ideas/state?view=summary&limit=1`, browser markers).
  *
  * The probe answer classifies the transport:
+ *   - bridge health 200: the agent bridge answered — token-authenticated
+ *     reads/writes for outside agents (see the hand-off text);
  *   - 200: web transport — the same-origin markers the skill documents are
  *     accepted, HTTP reads/writes per the frozen envelope work;
  *   - 401: Desktop gate — this IS the DSH Host, and its shell-cookie gate
@@ -37,6 +45,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -116,13 +125,44 @@ export function ledgerPathOf(env, home) {
   return join(dshHome, 'ideas', 'ledger-v2.json')
 }
 
+/** The bridge discovery + token file paths beside the ledger. */
+export function bridgeFilePathsOf(env, home) {
+  const ledger = ledgerPathOf(env, home)
+  const dir = ledger.slice(0, ledger.length - 'ledger-v2.json'.length)
+  return { infoPath: join(dir, 'agent-bridge.json'), tokenPath: join(dir, 'agent-bridge-token') }
+}
+
+/**
+ * Parse the bridge discovery file: a numeric in-range port is the whole
+ * contract (the URL is rebuilt from it, never trusted from disk). Anything
+ * else — missing, malformed, a foreign file — is undefined.
+ */
+export function parseBridgeInfo(text) {
+  try {
+    const parsed = JSON.parse(text)
+    const port = parsed?.port
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined
+    return { port, url: `http://127.0.0.1:${port}` }
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * The exact hand-off an outside agent gives its human (or itself, next
  * time) once discovery says the Desktop gate is in the way. Pure text so
  * the promise is testable: it must name the tools, the read-only ledger
  * rule, and the never-assume-a-fixed-port rule.
  */
-export function handoffText({ url, transport, ledgerPath }) {
+export function handoffText({ url, transport, ledgerPath, tokenPath }) {
+  if (transport === 'agent-bridge') {
+    return [
+      `Found the plugin's agent bridge at ${url} — a loopback listener owned by the Ideas plugin itself, made for outside agents. Reads and writes work here.`,
+      `Authenticate with the per-host token: read it from ${tokenPath ?? '( beside the ledger: agent-bridge-token)'} and send it as "Authorization: Bearer <token>" (or X-Ideas-Bridge-Token). Never log it, print it into a commit, or paste it into a chat transcript.`,
+      'Routes: GET /api/ideas-bridge/state?view=summary (bounded reads), GET /api/ideas-bridge/idea?id=<id>, POST /api/ideas-bridge/action (the same frozen envelope as the board; fresh requestId per action), POST /api/ideas-bridge/launch. GET /api/ideas-bridge/health needs no token.',
+      `Writes land on the same single-writer ledger (${ledgerPath}) through the Host service; never write that file yourself. A bridge 401 here means the token is wrong or rotated (delete the token file and restart the Host to rotate) — it does not mean the Desktop gate.`,
+    ].join('\n')
+  }
   if (transport === 'desktop-gate') {
     return [
       `Found the DSH Desktop Host at ${url}, but its auth gate refuses outside HTTP callers (401): the Desktop shell's session cookie is deliberately never handed to a page or an agent process, and no header set passes it.`,
@@ -139,6 +179,17 @@ export function handoffText({ url, transport, ledgerPath }) {
     ].join('\n')
   }
   return `No Ideas board identified at ${url ?? '(no candidate)'}. If DSH Desktop is running, re-run this script from the same machine; otherwise start DSH first.`
+}
+
+/** One headerless GET probe (the bridge health route). Status, or 0 when unreachable. */
+async function probeUrl(url, timeoutMs) {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) })
+    try { await response.body?.cancel() } catch { /* already closed */ }
+    return response.status
+  } catch {
+    return 0
+  }
 }
 
 /** One bounded probe. Returns the HTTP status, or 0 when unreachable/timed out. */
@@ -189,6 +240,23 @@ async function main(argv) {
   const ordered = [...new Set(candidates)]
 
   const ledgerPath = ledgerPathOf(process.env, homedir())
+  const home = homedir()
+  const { infoPath, tokenPath } = bridgeFilePathsOf(process.env, home)
+
+  // The bridge first: its discovery file is written by the plugin itself, and
+  // one tokenless health probe verifies it is the live instance. A stale
+  // file (Host stopped) simply fails the probe and discovery continues.
+  let bridge
+  try {
+    const info = parseBridgeInfo(readFileSync(infoPath, 'utf8'))
+    if (info !== undefined) {
+      const health = await probeUrl(`${info.url}/api/ideas-bridge/health`, timeoutMs)
+      if (health === 200) bridge = { url: info.url, transport: 'agent-bridge', status: health }
+    }
+  } catch {
+    bridge = undefined
+  }
+
   // Probe EVERY candidate, not just until the first hit: a machine can run
   // several DSH Hosts at once (Desktop plus a web/test instance), and each
   // answers the bounded probe the same way. Stopping at the first would
@@ -203,19 +271,21 @@ async function main(argv) {
       hits.push({ url: origin, transport, status })
     }
   }
-  const found = hits.find(hit => hit.url === fromEnv)
+  const primary = hits.find(hit => hit.url === fromEnv)
     ?? (explicitPort !== undefined ? hits.find(hit => hit.url === `http://127.0.0.1:${explicitPort}`) : undefined)
     ?? hits[0]
+  const found = bridge ?? primary
 
   const verdict = found === undefined
-    ? { found: false, candidates: ordered, ledgerPath: ledgerPath, next: 'No DSH Ideas Host answered on any candidate. Is DSH Desktop (or dsh web) running on this machine? Note the Desktop port is dynamic — never assume 3080.' }
+    ? { found: false, candidates: ordered, ledgerPath: ledgerPath, bridge: { infoPath, tokenPath }, next: 'No DSH Ideas Host answered on any candidate. Is DSH Desktop (or dsh web) running on this machine? Note the Desktop port is dynamic — never assume 3080.' }
     : {
         found: true,
         ...found,
         hosts: hits,
+        bridge: { infoPath, tokenPath },
         ledgerPath,
-        next: handoffText({ url: found.url, transport: found.transport, ledgerPath })
-          + (hits.length > 1
+        next: handoffText({ url: found.url, transport: found.transport, ledgerPath, tokenPath })
+          + (hits.length > 1 && bridge === undefined
             ? `\nSeveral DSH Hosts answered (${hits.map(hit => hit.url).join(', ')}); the primary above is the env/--port candidate when present, else the first hit. Confirm it is the board whose ledger is ${ledgerPath} before acting on it.`
             : ''),
       }

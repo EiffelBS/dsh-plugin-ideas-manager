@@ -153,19 +153,34 @@ board lives today). Discovery is one bounded, read-only command:
 node scripts/find-ideas-host.mjs          # add --json for machine output
 ```
 
-It tries `DSH_WEB_URL`, then loopback listeners owned by the DSH process,
-probes each with one bounded read, and prints the transport verdict:
+It tries the plugin's **agent bridge** discovery file first
+(`<DSH_HOME>/ideas/agent-bridge.json`), then `DSH_WEB_URL`, then loopback
+listeners owned by the DSH process, probes each with one bounded read,
+and prints the transport verdict:
 
+- **`agent-bridge`** — the plugin's own token-gated loopback listener
+  answered. This is the outside agent's sanctioned channel (the bridge
+  exists because the Desktop gate below refuses it): read the per-host
+  token from `<DSH_HOME>/ideas/agent-bridge-token` (never log it or put
+  it in a transcript) and send `Authorization: Bearer <token>` to
+  `GET /api/ideas-bridge/state?view=summary`,
+  `GET /api/ideas-bridge/idea?id=<id>`, `POST /api/ideas-bridge/action`
+  (the same frozen envelope) and `POST /api/ideas-bridge/launch`.
+  Bridge writes always carry an initiator, so they read as agent writes.
+  A bridge `401` means a wrong/rotated token (rotate: delete the token
+  file and restart the Host) — a different answer from the Desktop gate.
 - **`web-markers-accepted`** — HTTP with the same-origin markers works;
   follow the envelope contract below.
 - **`desktop-gate` (401)** — this *is* the DSH Host, and outside HTTP
-  writes are refused by design (the shell's session cookie is never
-  handed out). Do not retry headers, cookies or ports. To **write**, hand
-  the capture to a DSH session (board capture / re-analyze, or any DSH
-  chat told to use `ideas_capture` / `ideas_update` / `ideas_triage` /
-  `ideas_merge`). To **read**, inspect
-  `<DSH_HOME>/ideas/ledger-v2.json` read-only — never write it (the Host
-  is the single writer; never start a second Host on the same home).
+  writes to the board routes are refused by design (the shell's session
+  cookie is never handed out); when no bridge answered, do not retry
+  headers, cookies or ports. To **write**, hand the capture to a DSH
+  session (board capture / re-analyze, or any DSH chat told to use
+  `ideas_capture` / `ideas_update` / `ideas_triage` / `ideas_merge`) —
+  or use the bridge above when it is the verdict you got. To **read**,
+  inspect `<DSH_HOME>/ideas/ledger-v2.json` read-only — never write it
+  (the Host is the single writer; never start a second Host on the same
+  home).
 - Several Hosts may answer at once; the script lists them all and
   prefers the env/`--port` candidate — confirm it is the board you mean.
 

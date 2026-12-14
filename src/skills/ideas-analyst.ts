@@ -248,6 +248,11 @@ tool channel is missing - instead of retrying HTTP variations, starting
 a second Host, or touching the ledger file (single-writer: the file is
 never yours to edit, whatever the transport).
 
+(For completeness: an agent of ANOTHER harness, which has no ideas_*
+tools at all, uses the plugin's token-gated loopback agent bridge -
+discovered through scripts/find-ideas-host.mjs. That channel is not
+yours: inside DSH you always write through the tools above.)
+
 ## The write channel
 
 The launch prompt tells you the exact server origin on the web transport;

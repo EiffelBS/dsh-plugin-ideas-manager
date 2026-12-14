@@ -714,6 +714,16 @@ calls to the Host there — but the tools run in-process and need no HTTP at
 all. Analyst sessions now prefer the tools everywhere and fall back to HTTP
 only on the web, where the same-origin markers are enough.
 
+**Agents on other harnesses get a bridge.** A session of a different tool
+(CLI assistant, IDE agent, script) has no `ideas_*` tools and cannot pass
+the Desktop shell's gate either, so the plugin also listens on its own
+loopback port with a per-host token (`<DSH_HOME>/ideas/agent-bridge-token`,
+published port in `agent-bridge.json` beside it) and serves the same reads
+and action envelopes there. `scripts/find-ideas-host.mjs` finds the live
+Host — bridge first, then the environment, then process-owned listeners —
+and prints which transport answered. The Desktop port is dynamic; there is
+no fixed web port to assume any more.
+
 Relations come along with the reads: every row a list returns carries what a card
 is related to, what it **blocks**, and — derived, because it is declared on the
 other card — what **waits on it**. An agent no longer has to open every card to

@@ -12,6 +12,7 @@ import z from 'schemastery'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { IdeasHostService } from './host-service.ts'
 import { installIdeasAgentTools } from './agent-tools.ts'
+import { startAgentBridge, type AgentBridgeHandle } from './agent-bridge.ts'
 import { createCommandDispatcher } from './command-dispatch.ts'
 import { SessionRunner, type HostCommandDispatcher, type HostSessionGateway } from './session-runner.ts'
 import { installIdeasAnalystSkill } from './skill-install.ts'
@@ -259,6 +260,27 @@ function applyImpl(ctx: Context, config?: Config): void {
   // depends on nothing but this plugin's own code (no `@deepseek-ai/dsh-tools`
   // import), so loading it can never drag a missing package into boot.
   installIdeasAgentTools(ctx, host, () => host.isActive())
+
+  // Agent bridge: a token-gated loopback listener for idea agents running
+  // on ANOTHER harness (no ideas_* tools, and behind the Desktop shell's
+  // cookie gate no HTTP route to the board either). It drives the same
+  // in-process Host service, so the ledger stays single-writer; the token
+  // and discovery files live beside the ledger (see src/agent-bridge.ts).
+  // Best-effort: a bridge that cannot start leaves every other transport
+  // untouched. The start is async against a sync disposer, so a fiber
+  // disposed mid-start closes the late handle instead of leaking it.
+  ctx.effect(() => {
+    let disposed = false
+    let bridge: AgentBridgeHandle | undefined
+    void startAgentBridge(host).then(started => {
+      if (disposed) void started?.close()
+      else bridge = started
+    })
+    return () => {
+      disposed = true
+      void bridge?.close()
+    }
+  }, 'ideas: agent bridge')
 
   // User-facing display settings (the DSH Settings modal section). The port
   // the /api/ideas/config route serves is chosen by CONTRACT DETECTION at

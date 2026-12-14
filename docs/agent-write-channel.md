@@ -108,24 +108,50 @@ behind the tools; a non-http shell origin emits tool-only instructions
 and never presents the shell origin as a fetch base. The ledger stays
 single-writer throughout — no second Host instance, no direct file edit.
 
-### External agents (another harness, same machine)
+### External agents (another harness, same machine) — the agent bridge
 
 A session of a *different* harness has no `ideas_*` tools and no
 `DSH_WEB_URL` unless a DSH shell spawned it. Two facts cause the classic
 failure ("I cannot reach 3080"): the Desktop Host port is **dynamic**
 (there is no fixed web port to assume — 3080 is historical), and every
-outside HTTP caller meets the Desktop gate above. The discovery protocol
-is `scripts/find-ideas-host.mjs`: env candidate first, then loopback
-listeners owned by the DSH process, one bounded probe each, verdict per
-candidate (web transport vs Desktop gate), all answering Hosts listed.
-The script writes nothing. On `desktop-gate`, the outside agent's
-sanctioned moves are: **read** the ledger file read-only
-(`<DSH_HOME>/ideas/ledger-v2.json`, the Host stays its single writer),
-and **hand writes to a DSH session** — board capture/re-analyze, or a
-DSH chat instructed to use the `ideas_*` tools with the prepared
-title/body/tags/priority payload. Retrying HTTP variations, hunting for
-the shell cookie, assuming 3080, or editing the ledger file are all
-refused paths, and the script's hand-off text says so verbatim.
+outside HTTP caller meets the Desktop gate above.
+
+The sanctioned outside channel is the **agent bridge**
+(`src/agent-bridge.ts`): the plugin's own loopback listener on an
+ephemeral 127.0.0.1 port, authenticated by a per-host token
+(`Authorization: Bearer <token>` or `X-Ideas-Bridge-Token`, constant-time
+compared). It serves the board's own read contract and the same frozen
+action/launch envelopes through the same in-process Host service — one
+writer, one gate, no second authority. On listen it atomically publishes
+`<DSH_HOME>/ideas/agent-bridge.json` ({format, version, port, url, pid,
+startedAt} — never the token) beside the ledger, and removes exactly its
+own file on close. The token lives in
+`<DSH_HOME>/ideas/agent-bridge-token` (0600 where honoured), is reused
+across restarts, and is rotated by deleting it and restarting the Host.
+Trust boundary, stated plainly: any process running as this user can
+read that one file — the same boundary the web transport's markers
+assume. The token is never logged, returned by an endpoint, or written
+to the discovery file. Bridge writes always carry an initiator (the
+caller's, else `agent-bridge:external`), so an outside write can never
+pose as a human write. Routes: `GET /api/ideas-bridge/health` (no token),
+`GET .../state`, `GET .../idea?id=`, `POST .../action`, `POST .../launch`
+— same parsers, caps and status discipline as the board routes; a bridge
+`401` means a wrong/rotated token, which is a different answer from the
+Desktop gate's `401` on the board port.
+
+Discovery is `scripts/find-ideas-host.mjs`: bridge discovery file first
+(verified by its health route), then `DSH_WEB_URL`, then loopback
+listeners owned by the DSH process — one bounded probe each, verdict per
+candidate, all answering Hosts listed, and the token *path* printed
+(never the secret). The script writes nothing. When no bridge answers
+and the verdict is `desktop-gate`, the outside agent's sanctioned moves
+are: **read** the ledger file read-only (`<DSH_HOME>/ideas/ledger-v2.json`,
+the Host stays its single writer), and **hand writes to a DSH session**
+— board capture/re-analyze, or a DSH chat instructed to use the
+`ideas_*` tools with the prepared title/body/tags/priority payload.
+Retrying HTTP variations, hunting for the shell cookie, assuming 3080,
+or editing the ledger file are all refused paths, and the script's
+hand-off text says so verbatim.
 
 ## Envelope
 

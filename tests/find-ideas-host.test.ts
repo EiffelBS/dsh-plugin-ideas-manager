@@ -13,11 +13,13 @@
 
 import { describe, expect, it } from 'vitest'
 import {
+  bridgeFilePathsOf,
   candidatePorts,
   classifyProbe,
   envCandidate,
   handoffText,
   ledgerPathOf,
+  parseBridgeInfo,
   parseNetstatListeners,
   parseTasklist,
 } from '../scripts/find-ideas-host.mjs'
@@ -103,5 +105,38 @@ describe('handoffText', () => {
     const text = handoffText({ url: 'http://127.0.0.1:4319', transport: 'web-markers-accepted', ledgerPath: 'ledger-v2.json' })
     expect(text).toContain('envelope')
     expect(text).toContain('/api/ideas/idea?id=<id>')
+  })
+
+  it('on the bridge, names the token PATH and the routes — never a secret value', () => {
+    const text = handoffText({
+      url: 'http://127.0.0.1:53210',
+      transport: 'agent-bridge',
+      ledgerPath: 'ledger-v2.json',
+      tokenPath: 'C:\\Users\\u\\.dsh\\ideas\\agent-bridge-token',
+    })
+    expect(text).toContain('Authorization: Bearer <token>')
+    expect(text).toContain('agent-bridge-token')
+    expect(text).toContain('/api/ideas-bridge/action')
+    expect(text).toContain('Never log it')
+  })
+})
+
+describe('parseBridgeInfo', () => {
+  it('rebuilds the URL from a valid in-range port and refuses everything else', () => {
+    expect(parseBridgeInfo('{"format":"dsh-ideas-agent-bridge","version":1,"port":53210}')).toEqual({
+      port: 53210,
+      url: 'http://127.0.0.1:53210',
+    })
+    expect(parseBridgeInfo('{"port":0}')).toBeUndefined()
+    expect(parseBridgeInfo('{"port":70000}')).toBeUndefined()
+    expect(parseBridgeInfo('{"port":"53210"}')).toBeUndefined()
+    expect(parseBridgeInfo('not json')).toBeUndefined()
+  })
+
+  it('places both bridge files beside the ledger', () => {
+    const paths = bridgeFilePathsOf({ DSH_HOME: 'C:\\dsh-home' }, 'C:\\Users\\u')
+    expect(paths.infoPath.endsWith('agent-bridge.json')).toBe(true)
+    expect(paths.tokenPath.endsWith('agent-bridge-token')).toBe(true)
+    expect(paths.infoPath).toContain('C:\\dsh-home\\ideas')
   })
 })
