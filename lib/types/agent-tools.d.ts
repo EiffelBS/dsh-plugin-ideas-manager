@@ -3,10 +3,10 @@
  *
  * Until now an agent that wanted to write an idea had to hand-build the
  * `{requestId, action, initiator}` envelope, survive the PowerShell/BOM traps
- * of doing it from a shell, and know the re-rank policy by heart. These seven
+ * of doing it from a shell, and know the re-rank policy by heart. These nine
  * tools are the DSH-native counterpart of the board UI, exactly as the task
- * board's own `task_board_*` tools are: any session can capture, triage, relate,
- * launch and settle idea work without a browser.
+ * board's own `task_board_*` tools are: any session can capture, update,
+ * triage, relate, merge, launch and settle idea work without a browser.
  *
  * Three rules make this surface trustworthy rather than merely convenient:
  *
@@ -27,7 +27,7 @@
  * rather than as thrown errors, and every read is bounded.
  *
  * The relations (`relatesTo`, `blocks`, and the DERIVED `blockedBy`) are the
- * reason this surface grew a seventh tool: the ledger has carried them, but
+ * reason this surface grew a relate tool: the ledger has carried them, but
  * they rode only on the HTTP patch, so an agent asked to state
  * one had to hand-build an envelope — or go read the plugin's source to find out
  * the model had one at all. Two rules keep that surface honest:
@@ -57,7 +57,7 @@ import { type IdeasSnapshot } from './protocol.ts';
  */
 export declare const IDEAS_TOOL_INITIATOR = "plugin:ideas-manager:agent-tool";
 /** Registered tool names, in registration order. */
-export declare const IDEAS_TOOL_NAMES: readonly ["ideas_list", "ideas_get", "ideas_capture", "ideas_triage", "ideas_relate", "ideas_launch", "ideas_review"];
+export declare const IDEAS_TOOL_NAMES: readonly ["ideas_list", "ideas_get", "ideas_capture", "ideas_update", "ideas_triage", "ideas_relate", "ideas_merge", "ideas_launch", "ideas_review"];
 /**
  * The narrow Host face the tools need. `IdeasHostService` satisfies it
  * structurally, so tests and a future host drive the same surface.
@@ -109,7 +109,7 @@ export interface IdeasToolDefinition {
  */
 export declare function carriesSystemField(action: unknown): boolean;
 /**
- * Build the seven ideas tools for one Host service.
+ * Build the nine ideas tools for one Host service.
  * @param host - the Host service face (satisfied by `IdeasHostService`).
  * @returns the tool definitions, in {@link IDEAS_TOOL_NAMES} order.
  */
@@ -128,7 +128,7 @@ export interface IdeasToolRegistry {
  */
 export declare function resolveToolRegistry(ctx: Context): IdeasToolRegistry | undefined;
 /**
- * Register the six `ideas_*` tools, and only when the board is enabled.
+ * Register the nine `ideas_*` tools, and only when the board is enabled.
  *
  * Registration is idempotent per registry and disposed with the fiber that owns
  * it: a `tools` service that activates (or is replaced) after this row is

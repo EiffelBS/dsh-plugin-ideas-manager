@@ -53,6 +53,9 @@ class FakeHost implements IdeasToolHost {
       kind?: string
       id?: string
       ideaId?: string
+      sourceId?: string
+      targetId?: string
+      mode?: string
       input?: Record<string, unknown>
       patch?: Record<string, unknown>
       status?: string
@@ -87,6 +90,27 @@ class FakeHost implements IdeasToolHost {
       }
       case 'followUp': {
         if (this.idea(candidate.ideaId!) === undefined) throw new Error('idea not found')
+        this.revision += 1
+        break
+      }
+      case 'merge': {
+        const loser = this.idea(candidate.sourceId!)
+        if (loser === undefined) throw new Error('source idea not found')
+        const survivor = this.idea(candidate.targetId!)
+        if (survivor === undefined) throw new Error('target idea not found')
+        if (loser.id === survivor.id) throw new Error('merge requires two distinct ideas')
+        if ((loser.workspaceId ?? '') !== (survivor.workspaceId ?? '')) {
+          throw new Error('merge requires both ideas in the same workspace')
+        }
+        const tags = [...(survivor.tags ?? [])]
+        for (const tag of loser.tags ?? []) {
+          if (!tags.some(entry => entry.name === tag.name)) tags.push(tag)
+        }
+        this.ideas = this.ideas.map(item => {
+          if (item.id === survivor.id) return { ...item, ...(tags.length === 0 ? {} : { tags }) }
+          if (item.id === loser.id) return { ...item, status: 'archived' as never, decision: `Merged as a duplicate of ${survivor.title}` }
+          return item
+        })
         this.revision += 1
         break
       }
@@ -126,7 +150,7 @@ async function call(tools: Map<string, IdeasToolDefinition>, name: string, args:
 }
 
 describe('the ideas_* tool family', () => {
-  it('exposes exactly the seven documented tools, each with a model-facing contract', () => {
+  it('exposes exactly the nine documented tools, each with a model-facing contract', () => {
     const tools = toolsOf(new FakeHost())
     expect([...tools.keys()]).toEqual([...IDEAS_TOOL_NAMES])
     for (const tool of tools.values()) {
@@ -150,8 +174,10 @@ describe('the ideas_* tool family', () => {
     expect(requiredOf('ideas_list')).toEqual([])
     expect(requiredOf('ideas_get')).toEqual(['ideaId'])
     expect(requiredOf('ideas_capture')).toEqual(['title'])
+    expect(requiredOf('ideas_update')).toEqual(['ideaId'])
     expect(requiredOf('ideas_triage')).toEqual(['ideaId'])
     expect(requiredOf('ideas_relate')).toEqual(['ideaId'])
+    expect(requiredOf('ideas_merge')).toEqual(['sourceId', 'targetId'])
     expect(requiredOf('ideas_launch')).toEqual(['ideaId'])
     expect(requiredOf('ideas_review')).toEqual(['ideaId', 'verdict'])
   })
@@ -311,6 +337,124 @@ describe('ideas_triage', () => {
   })
 })
 
+describe('ideas_update', () => {
+  it('writes the update verb through the wire gate with the tool initiator', async () => {
+    const host = new FakeHost()
+    host.seed(openIdea('a'))
+    const result = await call(toolsOf(host), 'ideas_update', {
+      ideaId: 'a',
+      title: 'Rewritten title',
+      body: '## Context\nFresh analysis',
+      summary: 'Fresh abstract',
+      tags: ['transport'],
+    })
+    expect(result.ok).toBe(true)
+    expect(host.applied).toHaveLength(1)
+    expect(host.applied[0]?.initiator).toBe(IDEAS_TOOL_INITIATOR)
+    expect(host.applied[0]?.action).toMatchObject({
+      kind: 'update',
+      ideaId: 'a',
+      patch: { title: 'Rewritten title', body: '## Context\nFresh analysis', summary: 'Fresh abstract', tags: [{ name: 'transport' }] },
+    })
+    expect(carriesSystemField(host.applied[0]?.action)).toBe(false)
+  })
+
+  it('keeps a kept tag promptPrefix when the tag is resent by name alone', async () => {
+    // The wire patch replaces the WHOLE tag list: resending a kept tag as a
+    // bare name would erase its human-written launch line. The tool inherits
+    // the stored prefix for a kept name; an explicit object keeps its own.
+    const host = new FakeHost()
+    host.seed(openIdea('a', { tags: [{ name: 'keep', promptPrefix: 'Always run the smoke test' }, { name: 'drop' }] }))
+    await call(toolsOf(host), 'ideas_update', { ideaId: 'a', tags: ['keep', 'new'] })
+    expect((host.applied[0]?.action as { patch: Record<string, unknown> }).patch.tags).toEqual([
+      { name: 'keep', promptPrefix: 'Always run the smoke test' },
+      { name: 'new' },
+    ])
+
+    host.applied = []
+    await call(toolsOf(host), 'ideas_update', { ideaId: 'a', tags: [{ name: 'keep', promptPrefix: 'Replaced on purpose' }] })
+    expect((host.applied[0]?.action as { patch: Record<string, unknown> }).patch.tags).toEqual([
+      { name: 'keep', promptPrefix: 'Replaced on purpose' },
+    ])
+  })
+
+  it('clears tags and summary only when the caller actually asks', async () => {
+    const host = new FakeHost()
+    host.seed(openIdea('a', { tags: [{ name: 'x' }], summary: 'old abstract' }))
+    const tools = toolsOf(host)
+    await call(tools, 'ideas_update', { ideaId: 'a', tags: [], summary: '' })
+    expect((host.applied[0]?.action as { patch: Record<string, unknown> }).patch).toEqual({ tags: null, summary: null })
+
+    host.applied = []
+    await call(tools, 'ideas_update', { ideaId: 'a', title: 'Only the title moves' })
+    expect((host.applied[0]?.action as { patch: Record<string, unknown> }).patch).toEqual({ title: 'Only the title moves' })
+  })
+
+  it('refuses a blank title, an empty patch, an over-long tag list and an unknown idea', async () => {
+    const host = new FakeHost()
+    host.seed(openIdea('a'))
+    const tools = toolsOf(host)
+    expect((await call(tools, 'ideas_update', { ideaId: 'a', title: '   ' })).code).toBe('invalid-arguments')
+    expect((await call(tools, 'ideas_update', { ideaId: 'a' })).code).toBe('nothing-to-record')
+    expect((await call(tools, 'ideas_update', {
+      ideaId: 'a',
+      tags: ['1', '2', '3', '4', '5', '6', '7', '8', '9'],
+    })).code).toBe('tag-limit')
+    expect((await call(tools, 'ideas_update', { ideaId: 'zz', title: 'T' })).code).toBe('idea-not-found')
+    expect(host.applied).toHaveLength(0)
+  })
+
+  it('never builds a host-written field, even when the caller passes one', async () => {
+    const host = new FakeHost()
+    host.seed(openIdea('a'))
+    await call(toolsOf(host), 'ideas_update', { ideaId: 'a', title: 'T', runStatus: 'running', taskBoardId: 'card-9' })
+    const action = host.applied[0]?.action as { patch: Record<string, unknown> }
+    expect(action.patch).toEqual({ title: 'T' })
+    expect(carriesSystemField(action)).toBe(false)
+  })
+})
+
+describe('ideas_merge', () => {
+  it('folds the source into the survivor through the wire gate and answers with both', async () => {
+    const host = new FakeHost()
+    host.seed(openIdea('dup', { tags: [{ name: 'shared' }, { name: 'loser-only' }] }))
+    host.seed(openIdea('survivor', { tags: [{ name: 'shared', promptPrefix: 'survivor line' }] }))
+    const result = await call(toolsOf(host), 'ideas_merge', { sourceId: 'dup', targetId: 'survivor' })
+    expect(result.ok).toBe(true)
+    expect(host.applied[0]?.action).toEqual({ kind: 'merge', sourceId: 'dup', targetId: 'survivor', mode: 'keepTargetRank' })
+    expect(host.applied[0]?.initiator).toBe(IDEAS_TOOL_INITIATOR)
+    expect((result.idea as ToolResult).id).toBe('survivor')
+    expect((result.idea as ToolResult).tags).toEqual(['shared', 'loser-only'])
+    expect((result.source as ToolResult).status).toBe('archived')
+  })
+
+  it('carries an explicit takeSourceRank mode', async () => {
+    const host = new FakeHost()
+    host.seed(openIdea('dup'), openIdea('survivor'))
+    await call(toolsOf(host), 'ideas_merge', { sourceId: 'dup', targetId: 'survivor', mode: 'takeSourceRank' })
+    expect(host.applied[0]?.action).toMatchObject({ kind: 'merge', mode: 'takeSourceRank' })
+  })
+
+  it('refuses the same-row merge, unknown modes and unknown ideas without writing', async () => {
+    const host = new FakeHost()
+    host.seed(openIdea('a'))
+    const tools = toolsOf(host)
+    expect((await call(tools, 'ideas_merge', { sourceId: 'a', targetId: 'a' })).code).toBe('invalid-arguments')
+    expect((await call(tools, 'ideas_merge', { sourceId: 'a', targetId: 'zz' })).code).toBe('idea-not-found')
+    expect((await call(tools, 'ideas_merge', { sourceId: 'a' })).code).toBe('invalid-arguments')
+    expect(host.applied).toHaveLength(0)
+  })
+
+  it('relays the same-workspace refusal instead of re-homing anything', async () => {
+    const host = new FakeHost()
+    host.seed(openIdea('a', { workspaceId: 'ws1' }), openIdea('b', { workspaceId: 'ws2' }))
+    const result = await call(toolsOf(host), 'ideas_merge', { sourceId: 'a', targetId: 'b', mode: 'bogus' })
+    expect(result.code).toBe('invalid-arguments')
+    const refused = await call(toolsOf(host), 'ideas_merge', { sourceId: 'a', targetId: 'b' })
+    expect(refused).toMatchObject({ ok: false, message: 'merge requires both ideas in the same workspace' })
+  })
+})
+
 describe('ideas_launch', () => {
   it('goes through the launch body parser and the host launch path', async () => {
     const host = new FakeHost()
@@ -460,7 +604,7 @@ describe('registration', () => {
     }
   }
 
-  it('registers all seven tools into the registry the deployment serves', () => {
+  it('registers all nine tools into the registry the deployment serves', () => {
     const registry = new FakeRegistry()
     const ctx = fakeContext(registry)
     installIdeasAgentTools(ctx as never, new FakeHost(), () => true)
@@ -510,7 +654,7 @@ describe('registration', () => {
     }
 
     installIdeasAgentTools(ctx as never, new FakeHost(), () => true)
-    expect(first.registered).toHaveLength(7)
+    expect(first.registered).toHaveLength(9)
     const releaseFirst = cycle()
     expect(releaseFirst).toBeDefined()
 
@@ -518,7 +662,7 @@ describe('registration', () => {
     releaseFirst()
     served = second
     cycle()
-    expect(first.disposed).toBe(7)
+    expect(first.disposed).toBe(9)
     expect(second.registered.map(tool => tool.name)).toEqual([...IDEAS_TOOL_NAMES])
   })
 
@@ -531,16 +675,16 @@ describe('registration', () => {
     // Without a scoped injection the registration is owned by the plugin's own
     // lifetime; the disposer is the single source of truth for it either way.
     installIdeasAgentTools(ctx as never, new FakeHost(), () => true)
-    expect(registry.registered).toHaveLength(7)
+    expect(registry.registered).toHaveLength(9)
     expect(registry.disposed).toBe(0)
   })
 
-  it('survives a registry that refuses one tool and keeps the other six', () => {
+  it('survives a registry that refuses one tool and keeps the other eight', () => {
     const registry = new FakeRegistry('ideas_review')
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     installIdeasAgentTools(fakeContext(registry) as never, new FakeHost(), () => true)
     expect(registry.registered.map(tool => tool.name)).toEqual([
-      'ideas_list', 'ideas_get', 'ideas_capture', 'ideas_triage', 'ideas_relate', 'ideas_launch',
+      'ideas_list', 'ideas_get', 'ideas_capture', 'ideas_update', 'ideas_triage', 'ideas_relate', 'ideas_merge', 'ideas_launch',
     ])
     expect(error).toHaveBeenCalled()
     error.mockRestore()

@@ -82,6 +82,32 @@ forge these headers. The agent is the same user on the same machine, so this
 is the accepted trust boundary. Content-type must be `application/json`
 (`415` otherwise).
 
+### The Desktop transport is different — 401 means the shell cookie, not the markers
+
+Behind the **Desktop shell** the page origin is `dsh-app://app`, and the
+Host sits behind the shell's own auth gate *before* these routes: it
+requires the per-host `dsh-desktop-session` cookie the Electron main
+process generates, hands to its owned Host out of band, and attaches to
+the requests IT forwards — deliberately never exposed to the page or to
+agent subprocesses. From a shell-spawned analyst session, direct loopback
+HTTP therefore answers plain-text `401 unauthorized` however complete the
+same-origin marker set is, and with any guessed cookie value: the plugin
+fence below would have accepted loopback + markers, and refuses other
+callers with `403`. **`401` on Desktop is a transport fact, not a header
+bug to iterate on** — and the fix is not to hand the cookie to agent
+environments (that would widen a shell-only credential into every
+subprocess the session spawns; no such injection exists or is planned).
+
+The sanctioned Desktop channel is the in-process `ideas_*` agent tools
+(`ideas_list` / `ideas_get` / `ideas_capture` / `ideas_update` /
+`ideas_triage` / `ideas_relate` / `ideas_merge` / `ideas_launch` /
+`ideas_review`), which never leave the Host process and so never meet the
+gate. Launch prompts detect the transport from the page origin
+(`isFetchableIdeasOrigin`): an http(s) origin keeps HTTP as a fallback
+behind the tools; a non-http shell origin emits tool-only instructions
+and never presents the shell origin as a fetch base. The ledger stays
+single-writer throughout — no second Host instance, no direct file edit.
+
 ## Envelope
 
 ```jsonc
@@ -230,20 +256,26 @@ session instead of creating it manually:
    failed launch never opens an empty conversation.
 3. The launch prompt is MINIMAL: it carries only what the skill cannot know —
    the captured idea, the workspace (title + id), the priority hints, the
-   server **origin** (dynamic per instance), and a bounded summary selector
-   that overrides an older first-wins installed skill. Re-analysis prompts carry compact
-   stored metadata plus an exact id selector, never the stored body. The analyst
-   then uses filtered `state?view=summary` pages and single-idea reads under the bounded workflow
+   transport (on web the server **origin**, dynamic per instance; on the
+   Desktop shell a tool-only instruction, never the shell origin as a fetch
+   base), and a bounded summary selector that overrides an older installed
+   skill. Re-analysis prompts carry compact stored metadata plus an exact id
+   selector, never the stored body. The analyst then uses filtered
+   `ideas_list` pages and `ideas_get` reads (HTTP `state?view=summary` +
+   single-idea reads as the web fallback spelling) under the bounded workflow
    in `docs/summary-first-context.md`. The analysis methodology AND the
    full write-channel contract live in the **`ideas-analyst` skill** the Host
    installs at `<dshHome>/skills/ideas-analyst/SKILL.md` (user-dsh root, rank
    400 — every session sees it, whatever the workspace). The session loads it
    from the `available_skills` catalog and follows it; if the file is missing,
-   a one-line fallback in the prompt points it at the origin and asks it to use
-   its own judgement.
-4. The session writes exactly through the channel the skill documents
-   (initiator `plugin:ideas-manager:ai-capture`, fresh requestId per action),
-   reads the `id` / `ideaNumber` from the response (re-reading the state to
+   a one-line fallback in the prompt points it at the tools (or, on web, the
+   origin) and asks it to use its own judgement.
+4. The session writes exactly through the channel the skill documents —
+   the `ideas_*` tools preferred (in-process; the only channel that works
+   behind the Desktop shell, see the transport note under Fence above),
+   HTTP as the web fallback (initiator
+   `plugin:ideas-manager:ai-capture`, fresh requestId per action) — reads
+   the `id` / `ideaNumber` from the answer (re-reading the target to
    confirm value/effort/rank/rationale landed), decides value/effort (1..3) and
    a PER-WORKSPACE rank via the `triage` verb, then reports the ranking
    decision to the human in the requester's language (English by default).

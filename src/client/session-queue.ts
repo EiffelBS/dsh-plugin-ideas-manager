@@ -3,9 +3,12 @@
  * capture is handed to a fresh DSH session instead of being created manually.
  * The modal closes immediately (non-blocking, like the manual Create); the
  * new session analyses the idea, writes it to the ledger through the agent
- * write channel (POST /api/ideas/action over loopback, see
- * docs/agent-write-channel.md), applies a priority opinion + per-workspace
- * rank, and reports the ranking decision to the human in the session.
+ * write channel — the in-process `ideas_*` tools preferred, POST
+ * /api/ideas/action over loopback as the web fallback (see
+ * docs/agent-write-channel.md and {@link isFetchableIdeasOrigin} for why the
+ * Desktop shell's page origin is never handed over as a fetch base) — applies
+ * a priority opinion + per-workspace rank, and reports the ranking decision
+ * to the human in the session.
  *
  * The DSH session controller is consumed DEFENSIVELY (duck-typed and
  * optional), mirroring the workspaces/session-context discipline: when the
@@ -315,7 +318,27 @@ interface LauncherClientContext {
   remote?: { session?: Partial<DshSessionsController>; models?: DshModelsRemote }
 }
 
-/** Origin the analysing session must address (the page's own server origin). */
+/**
+ * Whether an origin can be FETCHED by a shell agent at all. Only http(s)
+ * qualifies: the DSH Desktop shell serves the page from its own
+ * `dsh-app://` origin and forwards the page's requests itself (attaching a
+ * session cookie it deliberately never exposes), so that origin is a
+ * label, not an address — a launch prompt that hands it over as a fetch
+ * base sends the analyst into a dead end (`401 unauthorized` from the
+ * Host's own auth gate, before this plugin's fence is reached). The
+ * prompt builders branch on this: fetchable means HTTP is a fallback,
+ * non-fetchable means the `ideas_*` tools are the only sanctioned channel.
+ */
+export function isFetchableIdeasOrigin(origin: string): boolean {
+  try {
+    const url = new URL(origin)
+    return url.protocol === 'http:' || url.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+/** The page's own origin, whatever transport served it (shell or http). */
 function pageOrigin(): string {
   if (typeof window !== 'undefined') {
     const origin = window.location?.origin
@@ -323,6 +346,16 @@ function pageOrigin(): string {
   }
   return 'http://127.0.0.1'
 }
+
+/**
+ * The transport paragraph every analyst prompt carries, in the non-fetchable
+ * (Desktop shell) case: name the dead end plainly, forbid the translation
+ * an agent would otherwise invent (a guessed loopback address), and point
+ * at the in-process tools. The raw shell origin is NOT interpolated: a
+ * string that looks like an address gets fetched, whatever the label says.
+ */
+const DESKTOP_TRANSPORT_LINES = `HTTP is NOT a channel available to you in this run: the board page was served by the DSH Desktop shell from a non-http origin, and direct loopback HTTP is refused by the Host's Desktop auth gate (401 unauthorized — the shell's session cookie is deliberately never handed to a page or an agent). Do NOT translate the page origin into a 127.0.0.1 address and do NOT fetch any /api/ideas URL.
+Use the ideas_* agent tools exclusively: they run in-process on the Host and need no HTTP, header or cookie. If they are absent from your catalog, ESCALATE per the skill instead of inventing a route.`
 
 /**
  * The Phase 3 launch prompt (minimal). Everything about how to analyze an idea
@@ -336,10 +369,19 @@ function pageOrigin(): string {
  *   - which workspace (title + id) the idea belongs to,
  *   - the human draft (title, body, suggested tags),
  *   - the optional priority hints,
- *   - the server **origin** (the address of the DSH web server hosting the
- *     board — it varies per instance, so only the prompt can supply it),
+ *   - the server **origin** when it is fetchable (the address of the DSH
+ *     web server hosting the board — it varies per instance, so only the
+ *     prompt can supply it); on the Desktop shell the origin is not an
+ *     http(s) address at all, and the prompt says so instead of emitting
+ *     it as a fetch base (see {@link isFetchableIdeasOrigin}),
  *   - the bounded summary selector, which overrides an older first-wins
  *     installed skill during rollout.
+ *
+ * The `ideas_*` agent tools are the PREFERRED channel in every transport
+ * (they run in-process, so no HTTP origin, same-origin marker or cookie is
+ * involved); HTTP survives only as the fallback for a deployment that
+ * serves no tools registry. The prompt therefore names the tools first
+ * and, on web only, the fetchable origin second.
  *
  * This keeps the prompt tiny and free of duplication: the skill is the single
  * source of the contract.
@@ -353,13 +395,24 @@ export function buildAnalysisPrompt(input: AiCaptureInput, origin: string): stri
     `suggested rank: ${input.rank === undefined ? 'not set (you decide)' : String(input.rank)}`,
   ].join('\n')
 
+  const fetchable = isFetchableIdeasOrigin(origin)
+  const transport = fetchable
+    ? `The server origin is ${origin}. HTTP fallback (only when the ideas_* tools are absent from your catalog): persist through the write channel at that origin, with the same-origin markers the skill documents.`
+    : DESKTOP_TRANSPORT_LINES
+
   return `You are the ideas analyst of the DSH Ideas board, for the workspace "${input.workspaceTitle}" (workspaceId ${input.workspaceId}).
 
 A human captured a draft idea and asked you to analyze it and persist the full analysis as an idea card in the ledger. Do the work now — no clarifying questions.
 
-Load the skill named "ideas-analyst" from the available_skills catalog and follow it: it specifies the analysis methodology, the priority opinion and rank, the final report, AND the full write-channel contract. The only thing the skill does not know is the server origin — it is ${origin}. If the skill is not available, persist the idea through the write channel described by that origin and use your own judgement for the analysis and the report.
+Load the skill named "ideas-analyst" from the available_skills catalog and follow it: it specifies the analysis methodology, the priority opinion and rank, the final report, AND the full write-channel contract. If the skill is not available, persist the idea through the ideas_* tools (or, on web, the write channel at the origin) and use your own judgement for the analysis and the report.
 
-Bounded-read override (also applies when an older first-wins skill file is installed): start with GET ${origin}/api/ideas/state?view=summary&workspaceId=${encodeURIComponent(input.workspaceId)}&status=open&status=archived. Follow meta.nextOffset until that filtered page is complete, inspect meta.omittedFields, and fetch the resolved target's complete body only through /api/ideas/idea?id=<target-id>. Never replace this with the full /state snapshot.
+=== How to read and write (this run) ===
+PREFERRED channel — the ideas_* agent tools in your catalog, when present: ideas_list / ideas_get to read, ideas_capture to create, ideas_update to rewrite an existing card, ideas_triage for the priority opinion and rank, ideas_relate for relations, ideas_merge for a duplicate. They run in-process on the Host and work identically from the web GUI and from the DSH Desktop shell.
+${transport}
+
+${fetchable
+    ? `Bounded-read override (also applies when an older first-wins skill file is installed): start with GET ${origin}/api/ideas/state?view=summary&workspaceId=${encodeURIComponent(input.workspaceId)}&status=open&status=archived. Follow meta.nextOffset until that filtered page is complete, inspect meta.omittedFields, and fetch the resolved target's complete body only through /api/ideas/idea?id=<target-id>. Never replace this with the full /state snapshot.`
+    : `Bounded-read override (also applies when an older first-wins skill file is installed): start with ideas_list(workspaceId=${input.workspaceId}, status="open,archived"). Follow nextOffset until that filtered page is complete, and read the resolved target's complete body only through ideas_get(ideaId=<target-id>). Never load unrelated bodies.`}
 
 === The human's draft ===
 Title: ${input.title}
@@ -389,14 +442,23 @@ export function buildReanalysisPrompt(input: ReanalyzeInput, origin: string): st
     `rationale: ${input.rationale ?? "not set"}`,
   ].join('\n')
 
+  const fetchable = isFetchableIdeasOrigin(origin)
+  const readLines = fetchable
+    ? `Load summary metadata first with GET ${origin}/api/ideas/state?view=summary&id=${encodeURIComponent(input.ideaId)}. Inspect the response revision and meta before trusting the projection. Resolve this target by the exact ideaId, then verify the supplied ideaNumber (when present), workspaceId, and status before loading anything full. If any identity check fails, follow the skill escalation contract and do not write.
+
+Then fetch ONLY the target with GET ${origin}/api/ideas/idea?id=${encodeURIComponent(input.ideaId)}. Analyze its complete current body. Load full bodies only for directly related follow-ups identified by followUpOfId; never load the full /state snapshot and never load an unrelated body.`
+    : `Read the target first with ideas_get(ideaId=${input.ideaId}): it returns the complete record (body included), its relations and its activity. Verify the returned ideaNumber (when present), workspaceId and status against the hints below before analyzing anything. If any identity check fails, follow the skill escalation contract and do not write.
+
+Analyze the complete current body from that read. Load full bodies only for directly related follow-ups (ideas_get also lists them, and each carries followUpOfId); never load an unrelated body.`
+
   return `You are the ideas analyst of the DSH Ideas board, for the workspace "${input.workspaceTitle}" (workspaceId ${input.workspaceId}). This is a RE-ANALYZE run: a human asked you to re-process an idea that ALREADY exists on the board. Do the work now — no clarifying questions.
 
 Load the skill named "ideas-analyst" from the available_skills catalog and follow it. It is the single source of the analysis methodology, bounded context-loading workflow, handoff format, escalation contract, final report, and write-channel contract.
 
 === Re-analysis overrides (precedence over the skill for this run) ===
-- Envelope initiator: "plugin:ideas-manager:ai-reanalyze" (NOT ai-capture).
-- NEVER use the create verb. The idea already exists.
-- You MUST issue an update verb with ideaId ${input.ideaId} (your new title, full body, your summary, and tags), then triage the SAME ideaId.
+- Envelope initiator: "plugin:ideas-manager:ai-reanalyze" (NOT ai-capture) — HTTP fallback only; the ideas_* tools stamp their own agent-tool initiator.
+- NEVER use the create verb (with the tools: never ideas_capture). The idea already exists.
+- You MUST issue an update verb with ideaId ${input.ideaId} (your new title, full body, your summary, and tags), then triage the SAME ideaId — with the tools: ideas_update(ideaId=${input.ideaId}, ...) then ideas_triage on the SAME ideaId.
 - Keep the existing rank unless the fresh analysis justifies a change.
 - Do NOT re-analyze again or launch anything recursive.
 
@@ -410,9 +472,13 @@ Load the skill named "ideas-analyst" from the available_skills catalog and follo
 - tags hint: ${tagsHuman}
 - TaskBoard link: ${taskBoardLink}
 
-Load summary metadata first with GET ${origin}/api/ideas/state?view=summary&id=${encodeURIComponent(input.ideaId)}. Inspect the response revision and meta before trusting the projection. Resolve this target by the exact ideaId, then verify the supplied ideaNumber (when present), workspaceId, and status before loading anything full. If any identity check fails, follow the skill escalation contract and do not write.
+=== How to read and write (this run) ===
+PREFERRED channel — the ideas_* agent tools in your catalog, when present (ideas_get to read this idea, ideas_update to rewrite it, ideas_triage for the opinion and rank, ideas_relate for relations). ${fetchable ? `HTTP fallback (only when the tools are absent): the server origin is ${origin}, with the same-origin markers the skill documents.` : ''}
 
-Then fetch ONLY the target with GET ${origin}/api/ideas/idea?id=${encodeURIComponent(input.ideaId)}. Analyze its complete current body. Load full bodies only for directly related follow-ups identified by followUpOfId; never load the full /state snapshot and never load an unrelated body.
+${fetchable ? '' : `${DESKTOP_TRANSPORT_LINES}
+
+`}
+${readLines}
 
 === What this idea has already been through (the board's activity log) ===
 ${renderActivity(input.activity)}
@@ -452,6 +518,13 @@ export function buildFindSimilarPrompt(input: FindSimilarInput, origin: string):
   const candidateBlock = input.candidates.length === 0
     ? '— none. No open idea of this workspace scored above the floor for this idea.'
     : candidateLines.join('\n')
+  const fetchable = isFetchableIdeasOrigin(origin)
+  const anchorRead = fetchable
+    ? `Load its complete current body with GET ${origin}/api/ideas/idea?id=${encodeURIComponent(input.ideaId)}. Do not load the full /state snapshot.`
+    : `Load its complete current body with ideas_get(ideaId=${input.ideaId}).`
+  const candidateRead = fetchable
+    ? `Read each candidate's REAL body with GET ${origin}/api/ideas/idea?id=<candidate-id> before you judge it.`
+    : `Read each candidate's REAL body with ideas_get(ideaId=<candidate-id>) before you judge it.`
 
   return `You are the ideas analyst of the DSH Ideas board, for the workspace "${input.workspaceTitle}" (workspaceId ${input.workspaceId}). This is a FIND SIMILAR run: a human asked you to judge whether this idea duplicates something already in this workspace's open backlog. Do the work now — no clarifying questions.
 
@@ -462,6 +535,9 @@ Load the skill named "ideas-analyst" from the available_skills catalog. You are 
 - Compare ONLY the candidates listed below. Do not go hunting for more: this bounded list is the whole scope of the question.
 - If the human replies in a later turn, that reply — not this prompt — decides what happens next.
 
+=== How to read (this run) ===
+PREFERRED channel — the ideas_* agent tools in your catalog, when present (ideas_get for the anchor and each candidate). ${fetchable ? `HTTP fallback (only when the tools are absent): the server origin is ${origin}, with the same-origin markers the skill documents.` : DESKTOP_TRANSPORT_LINES}
+
 === The idea under review ===
 - ideaId: ${input.ideaId}
 - ideaNumber: ${input.ideaNumber === undefined ? 'not assigned' : `#${input.ideaNumber}`}
@@ -471,13 +547,13 @@ Load the skill named "ideas-analyst" from the available_skills catalog. You are 
 - summary hint: ${input.summary ?? '—'}
 - tags hint: ${input.tags.length === 0 ? '—' : input.tags.join(', ')}
 
-Load its complete current body with GET ${origin}/api/ideas/idea?id=${encodeURIComponent(input.ideaId)}. Do not load the full /state snapshot.
+${anchorRead}
 
 === The candidate set the board computed ===
 The board compared this idea against ${input.scanned} open idea(s) of THIS workspace and kept those that scored above a low floor. These are the ${input.candidates.length} it kept:
 ${candidateBlock}
 
-The score is a CHEAP SIGNAL, not a judgement: it is normalized-title overlap plus tag overlap. Distrust it in both directions — a high score is often two genuinely different ideas sharing vocabulary, and a low one is often the same idea worded differently. Read each candidate's REAL body with GET ${origin}/api/ideas/idea?id=<candidate-id> before you judge it. Load full bodies only for the candidates listed here.
+The score is a CHEAP SIGNAL, not a judgement: it is normalized-title overlap plus tag overlap. Distrust it in both directions — a high score is often two genuinely different ideas sharing vocabulary, and a low one is often the same idea worded differently. ${candidateRead} Load full bodies only for the candidates listed here.
 
 === Your report (the whole deliverable) ===
 For EVERY candidate you weighed, write one line: its "#N" (or ideaId), its title, then DUPLICATE, RELATED BUT DISTINCT, or UNRELATED, with the reason in a few words. Then close with exactly one line: either "No duplicate found." or the single best merge pair you would recommend, written as "recommend merging <source> into <survivor>" — a recommendation the human acts on, never a merge you perform.

@@ -3,9 +3,12 @@
  * capture is handed to a fresh DSH session instead of being created manually.
  * The modal closes immediately (non-blocking, like the manual Create); the
  * new session analyses the idea, writes it to the ledger through the agent
- * write channel (POST /api/ideas/action over loopback, see
- * docs/agent-write-channel.md), applies a priority opinion + per-workspace
- * rank, and reports the ranking decision to the human in the session.
+ * write channel — the in-process `ideas_*` tools preferred, POST
+ * /api/ideas/action over loopback as the web fallback (see
+ * docs/agent-write-channel.md and {@link isFetchableIdeasOrigin} for why the
+ * Desktop shell's page origin is never handed over as a fetch base) — applies
+ * a priority opinion + per-workspace rank, and reports the ranking decision
+ * to the human in the session.
  *
  * The DSH session controller is consumed DEFENSIVELY (duck-typed and
  * optional), mirroring the workspaces/session-context discipline: when the
@@ -350,6 +353,18 @@ interface LauncherClientContext {
     };
 }
 /**
+ * Whether an origin can be FETCHED by a shell agent at all. Only http(s)
+ * qualifies: the DSH Desktop shell serves the page from its own
+ * `dsh-app://` origin and forwards the page's requests itself (attaching a
+ * session cookie it deliberately never exposes), so that origin is a
+ * label, not an address — a launch prompt that hands it over as a fetch
+ * base sends the analyst into a dead end (`401 unauthorized` from the
+ * Host's own auth gate, before this plugin's fence is reached). The
+ * prompt builders branch on this: fetchable means HTTP is a fallback,
+ * non-fetchable means the `ideas_*` tools are the only sanctioned channel.
+ */
+export declare function isFetchableIdeasOrigin(origin: string): boolean;
+/**
  * The Phase 3 launch prompt (minimal). Everything about how to analyze an idea
  * and how to write it back — the body structure, title policy, tag format,
  * per-workspace rank semantics, and the full write-channel contract (envelope,
@@ -361,10 +376,19 @@ interface LauncherClientContext {
  *   - which workspace (title + id) the idea belongs to,
  *   - the human draft (title, body, suggested tags),
  *   - the optional priority hints,
- *   - the server **origin** (the address of the DSH web server hosting the
- *     board — it varies per instance, so only the prompt can supply it),
+ *   - the server **origin** when it is fetchable (the address of the DSH
+ *     web server hosting the board — it varies per instance, so only the
+ *     prompt can supply it); on the Desktop shell the origin is not an
+ *     http(s) address at all, and the prompt says so instead of emitting
+ *     it as a fetch base (see {@link isFetchableIdeasOrigin}),
  *   - the bounded summary selector, which overrides an older first-wins
  *     installed skill during rollout.
+ *
+ * The `ideas_*` agent tools are the PREFERRED channel in every transport
+ * (they run in-process, so no HTTP origin, same-origin marker or cookie is
+ * involved); HTTP survives only as the fallback for a deployment that
+ * serves no tools registry. The prompt therefore names the tools first
+ * and, on web only, the fetchable origin second.
  *
  * This keeps the prompt tiny and free of duplication: the skill is the single
  * source of the contract.

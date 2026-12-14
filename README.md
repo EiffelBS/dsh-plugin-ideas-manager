@@ -687,7 +687,7 @@ dsh plugin --profile web remove dsh-plugin-ideas-manager
 
 ## For agents and integrators
 
-**Seven agent tools, when your deployment serves them.** Any DSH session can then
+**Nine agent tools, when your deployment serves them.** Any DSH session can then
 work the board directly, with no shell and no hand-built JSON:
 
 | Tool | What it does |
@@ -695,8 +695,10 @@ work the board directly, with no shell and no hand-built JSON:
 | `ideas_list` | Read a filtered, paginated page of idea metadata |
 | `ideas_get` | Read one idea in full, including its activity log and its relations |
 | `ideas_capture` | Capture an idea with a priority opinion, in one call |
+| `ideas_update` | Rewrite an existing idea in place — how a re-analysis lands |
 | `ideas_triage` | Record value / effort / rationale / rank on an open idea |
 | `ideas_relate` | Declare or drop the links between ideas: related to, and blocks |
+| `ideas_merge` | Fold a duplicate idea into the one that survives |
 | `ideas_launch` | Start the idea's execution |
 | `ideas_review` | Settle the review gate: approve, follow-up, or decline |
 
@@ -704,6 +706,13 @@ They drive the same ledger as the board, so anything a tool writes is on your
 board immediately, and it shows up in that idea's activity log as the agent's
 work. A call that would be invalid over HTTP is refused the same way. Nothing
 lets an agent write a run state or claim a task card.
+
+The tools are also the transport that works inside the **Desktop app**: the
+desktop shell serves the page itself and keeps its session cookie to itself,
+so an agent session started from the board cannot authenticate direct HTTP
+calls to the Host there — but the tools run in-process and need no HTTP at
+all. Analyst sessions now prefer the tools everywhere and fall back to HTTP
+only on the web, where the same-origin markers are enough.
 
 Relations come along with the reads: every row a list returns carries what a card
 is related to, what it **blocks**, and — derived, because it is declared on the

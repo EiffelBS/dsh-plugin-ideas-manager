@@ -82,19 +82,33 @@ So when your answer ends with "see idea #42":
 
 ## `ideas_*` agent tools (preferred over hand-building the envelope)
 
-When the deployment serves an agent-tool registry, seven `ideas_*` tools drive the
+When the deployment serves an agent-tool registry, nine `ideas_*` tools drive the
 same ledger, the same routes and the same launch path as the board. Prefer them
 over hand-writing `/api/ideas` envelopes: they take the arguments in plain
 language, they refuse the same malformed calls, and every write they make shows
 up in the idea's activity log under `agent:plugin:ideas-manager:agent-tool`.
+
+They are not merely the convenient channel — on the **Desktop shell they are
+the only sanctioned one**. The desktop page is served from a non-http origin
+and its requests are forwarded by the shell with a session cookie the shell
+never exposes to a page or an agent process, so a shell-spawned session's
+direct HTTP to the Host answers `401 unauthorized` at the Host's own auth
+gate (before this plugin's same-origin fence, which answers `403`). No
+header set and no translated loopback origin passes that gate, by design.
+Analyst sessions launched from the desktop board therefore read and write
+through `ideas_list` / `ideas_get` / `ideas_capture` / `ideas_update` /
+`ideas_triage` / `ideas_relate` / `ideas_merge`; HTTP remains the fallback
+for the web transport and for deployments serving no tools registry.
 
 | tool | reads/writes | notes |
 |---|---|---|
 | `ideas_list` | read | One bounded page of metadata rows (`workspaceId`, `status`, `tag`, `query`, `limit`, `offset`). Never a description — call `ideas_get` for that. Every row carries `relatesTo`, `blocks` and the derived `blockedBy`. |
 | `ideas_get` | read | One idea in full: description, priority opinion, activity log, follow-up rows, and its three relation lines. |
 | `ideas_capture` | write | Title + markdown body; optional `summary`, `workspaceId`, `tags` (names only), `value`, `effort`, `rationale`, `rank`. |
+| `ideas_update` | write | Rewrite an existing idea in place (title/body/summary/tags/workspaceId/value/effort/rationale) — the re-analysis write-back. Only passed fields change; a present `tags` replaces the whole list (empty clears) and a kept tag sent by name inherits its stored `promptPrefix`. Ranked moves stay with `ideas_triage`, relations with `ideas_relate`. Answers with the card, its relation lines and any `rankConflicts`. |
 | `ideas_triage` | write | Record `value` / `effort` / `rationale` / `rank` on an open idea in one transaction; answers with the resulting group ordering and any `rankConflicts`. **Omit `rank` to keep the card where it is.** |
 | `ideas_relate` | write | Declare or drop relations: `addRelatesTo` / `removeRelatesTo`, `addBlocks` / `removeBlocks`. Edits by add and remove, so an unnamed edge survives; answers with the three resolved relation lines and any `rankConflicts`. |
+| `ideas_merge` | write | Fold a duplicate into its survivor (`sourceId` = the duplicate that is archived, `targetId` = the survivor, `mode` = `keepTargetRank` default or `takeSourceRank`). Same-workspace only; the survivor keeps its title/body/summary. Answers with both cards and any `rankConflicts`. |
 | `ideas_launch` | write | Start the execution (mirrored card or fresh session, resolved by the Host). The answer carries the ideas this one still waits for (`blockedBy`, open blockers only) and any `rankConflicts`. |
 | `ideas_review` | write | Settle the review gate: `approve` (deliver), `followUp` (linked child + archived parent), `decline` (+ `decision`). |
 

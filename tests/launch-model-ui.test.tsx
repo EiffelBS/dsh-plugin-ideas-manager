@@ -160,6 +160,7 @@ async function renderBoard(
   transport: FakeTransport,
   catalog: ModelChoice[] = CATALOG,
   board: IdeasListSnapshot = snapshot(),
+  listModels?: () => Promise<ModelChoice[]>,
 ): Promise<void> {
   client = new IdeasClient(transport, undefined)
   client.snapshot = board
@@ -168,7 +169,7 @@ async function renderBoard(
     launch: async () => ({ accepted: true }),
     launchReanalyze: async () => ({ accepted: true }),
     launchFindSimilar: async () => ({ accepted: true }),
-    listModels: async () => catalog,
+    listModels: listModels ?? (async () => catalog),
     currentModel: async () => ({ provider: 'deepseek', model: 'deepseek-reasoner' }),
   }
   act(() => {
@@ -244,6 +245,44 @@ describe('a workspace with no default behaves exactly as before', () => {
     click(query('[data-dsh-ideas-launch-submit]') as HTMLElement)
     await act(async () => { await Promise.resolve() })
     expect(transport.launches).toEqual([{ ideaId: 'launchable', model: 'deepseek/deepseek-reasoner' }])
+  })
+})
+
+describe('the picker while the catalog is still loading', () => {
+  it('is shown disabled with the submit held, then offers the choice', async () => {
+    // The reported regression: the re-analyze modal offered no model choice
+    // at all. The picker only rendered once the catalog ANSWERED, while the
+    // submit button was live from the first paint — a human who clicked
+    // promptly never saw a choice that, moments later, was there. The shared
+    // picker hook now reports its loading state: the field renders disabled
+    // and the launch is held until the catalog settles (here, still pending).
+    const transport = new FakeTransport()
+    let settleCatalog: ((choices: ModelChoice[]) => void) | undefined
+    const pending = new Promise<ModelChoice[]>(resolve => { settleCatalog = resolve })
+    await renderBoard(transport, CATALOG, snapshot(), () => pending)
+    await openModal()
+
+    const modelSelect = query<HTMLSelectElement>('#dsh-ideas-model')
+    expect(modelSelect).not.toBeNull()
+    expect(modelSelect?.disabled).toBe(true)
+    expect(host.textContent).toContain(t('new.modelLoading'))
+    expect((query('[data-dsh-ideas-launch-submit]') as HTMLButtonElement).disabled).toBe(true)
+
+    await act(async () => { settleCatalog?.(CATALOG); await Promise.resolve(); await Promise.resolve() })
+
+    expect((query<HTMLSelectElement>('#dsh-ideas-model'))?.disabled).toBe(false)
+    expect((query('[data-dsh-ideas-launch-submit]') as HTMLButtonElement).disabled).toBe(false)
+    expect(Array.from((query<HTMLSelectElement>('#dsh-ideas-model') as HTMLSelectElement).options).map(option => option.label))
+      .toContain('DeepSeek · Reasoner')
+  })
+
+  it('settles empty when the catalog read refuses, releasing the submit', async () => {
+    const transport = new FakeTransport()
+    await renderBoard(transport, CATALOG, snapshot(), async () => { throw new Error('catalog down') })
+    await openModal()
+
+    expect(query('#dsh-ideas-model')).toBeNull()
+    expect((query('[data-dsh-ideas-launch-submit]') as HTMLButtonElement).disabled).toBe(false)
   })
 })
 

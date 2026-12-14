@@ -339,6 +339,12 @@ function useAnalystModelPicker(
   initialEffort?: string,
 ): {
   modelChoices: ModelChoice[]
+  /** True from mount until the catalog answer settles (even an empty one).
+   *  The modals render the picker (disabled) and hold their submit button
+   *  while this is true: rendering nothing until the answer lands let a
+   *  human click through a re-analyze before the model choice had even
+   *  appeared — the picker then looked like it did not exist. */
+  modelsLoading: boolean
   modelProviders: string[]
   filteredModelChoices: ModelChoice[]
   selProvider: string
@@ -355,6 +361,7 @@ function useAnalystModelPicker(
   reasoningEfforts: readonly ReasoningEffortOption[]
 } {
   const [modelChoices, setModelChoices] = useState<ModelChoice[]>([])
+  const [modelsLoading, setModelsLoading] = useState(launcher !== undefined)
   const [selProvider, setSelProvider] = useState('')
   const [modelQuery, setModelQuery] = useState('')
   const [selModelKey, setSelModelKey] = useState('')
@@ -369,6 +376,7 @@ function useAnalystModelPicker(
     if (launcher === undefined) return
     void launcher.listModels().then(choices => {
       if (cancelled) return
+      setModelsLoading(false)
       setModelChoices(choices)
       // A workspace default wins over the session's own model: it
       // is the choice this launch would make anyway.
@@ -390,6 +398,13 @@ function useAnalystModelPicker(
           setSelModelKey(current.label)
         }
       })
+    }, () => {
+      // A refused catalog read settles EMPTY (the picker hides, the session
+      // default runs) — settled is the operative word: a loading flag that
+      // never clears would hold the submit button forever.
+      if (cancelled) return
+      setModelsLoading(false)
+      setModelChoices([])
     })
     return () => { cancelled = true }
     // The launcher is stable for the page; load once per modal open.
@@ -438,6 +453,7 @@ function useAnalystModelPicker(
       }
   return {
     modelChoices,
+    modelsLoading,
     modelProviders,
     filteredModelChoices,
     selProvider,
@@ -502,7 +518,7 @@ function ModelPickerField({ picker, disabled }: {
           ))}
         </select>
       </div>
-      <div className={classes.fieldHint}>{t('new.modelHint')}</div>
+      <div className={classes.fieldHint}>{picker.modelsLoading ? t('new.modelLoading') : t('new.modelHint')}</div>
       {showEffort && (
         <div className={classes.fieldRow}>
           <label className={classes.fieldLabel} htmlFor="dsh-ideas-reasoning-effort">{t('new.reasoningEffort')}</label>
@@ -802,8 +818,8 @@ function IdeaModal({ client, initial, initialWorkspace, onClose, onFollowUp, onR
           </select>
           {sessionDefaulted && <div className={classes.fieldHint}>{t('new.sessionWorkspaceHint')}</div>}
         </div>
-        {aiMode && modelChoices.length > 0 && (
-          <ModelPickerField picker={modelPicker} disabled={client.pending} />
+        {aiMode && (modelChoices.length > 0 || modelPicker.modelsLoading) && (
+          <ModelPickerField picker={modelPicker} disabled={client.pending || modelPicker.modelsLoading} />
         )}
         <div className={classes.field}>
           <span className={classes.fieldRowBetween}>
@@ -1044,7 +1060,7 @@ function IdeaModal({ client, initial, initialWorkspace, onClose, onFollowUp, onR
         {error !== undefined && <div className={classes.error}>{error}</div>}
         <div className={classes.modalActions}>
           <button type="button" className={classes.ghostButton} onClick={onClose}>{t('new.cancel')}</button>
-          <button type="submit" className={classes.primaryButton} disabled={client.pending}>
+          <button type="submit" className={classes.primaryButton} disabled={client.pending || (aiMode && modelPicker.modelsLoading)}>
             {aiMode ? t('new.submitAi') : (initial === undefined ? t('new.submit') : t('edit.save'))}
           </button>
         </div>
@@ -1196,13 +1212,13 @@ function ReanalyzeModal({ client, idea, workspaceTitle, onLaunch, onClose }: {
         <div className={classes.field}>
           <div className={classes.fieldHint}>{t('reanalyze.hint', { workspace: workspaceTitle })}</div>
         </div>
-        {picker.modelChoices.length > 0 && <ModelPickerField picker={picker} disabled={pending || client.pending} />}
+        {(picker.modelChoices.length > 0 || picker.modelsLoading) && <ModelPickerField picker={picker} disabled={pending || client.pending || picker.modelsLoading} />}
         <div className={classes.modalActions}>
           <button type="button" className={classes.ghostButton} onClick={onClose}>{t('reanalyze.cancel')}</button>
           <button
             type="button"
             className={classes.primaryButton}
-            disabled={pending || client.pending}
+            disabled={pending || client.pending || picker.modelsLoading}
             onClick={start}
           >
             {t('reanalyze.submit')}
@@ -1316,13 +1332,13 @@ function SimilarModal({ client, idea, workspaceTitle, onLaunch, onClose }: {
             <div className={classes.fieldHint}>{t('similar.empty')}</div>
           </div>
         )}
-        {picker.modelChoices.length > 0 && <ModelPickerField picker={picker} disabled={pending || client.pending} />}
+        {(picker.modelChoices.length > 0 || picker.modelsLoading) && <ModelPickerField picker={picker} disabled={pending || client.pending || picker.modelsLoading} />}
         <div className={classes.modalActions}>
           <button type="button" className={classes.ghostButton} onClick={onClose}>{t('similar.cancel')}</button>
           <button
             type="button"
             className={classes.primaryButton}
-            disabled={pending || client.pending || report === undefined}
+            disabled={pending || client.pending || report === undefined || picker.modelsLoading}
             data-dsh-ideas-find-similar-submit=""
             onClick={start}
           >
@@ -1545,8 +1561,8 @@ function LaunchModal({ client, idea, workspaceTitle, onLaunch, onClose }: {
             </div>
           </div>
         )}
-        {picker.modelChoices.length > 0 && (workspaceDefault === undefined || changingDefault)
-          ? <ModelPickerField picker={picker} disabled={pending} />
+        {(picker.modelChoices.length > 0 || picker.modelsLoading) && (workspaceDefault === undefined || changingDefault)
+          ? <ModelPickerField picker={picker} disabled={pending || picker.modelsLoading} />
           : null}
         {/* The remembered default. With no catalog the picker is
             hidden anyway, so this stays visible: the run's model is worth
@@ -1695,7 +1711,7 @@ function LaunchModal({ client, idea, workspaceTitle, onLaunch, onClose }: {
           <button
             type="button"
             className={classes.primaryButton}
-            disabled={pending}
+            disabled={pending || (workspaceDefault === undefined && picker.modelsLoading)}
             onClick={start}
             data-dsh-ideas-launch-submit=""
           >

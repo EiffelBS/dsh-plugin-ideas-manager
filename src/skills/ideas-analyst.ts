@@ -28,7 +28,7 @@ export const IDEAS_ANALYST_SKILL_FILE = 'SKILL.md'
 /** Full SKILL.md content installed by the Host. */
 export const IDEAS_ANALYST_SKILL_CONTENT = `---
 name: ideas-analyst
-description: Analyze a captured idea for the DSH Ideas board and persist the full markdown analysis as the card body (replacing the human draft), improving the title when a clearer one exists, assigning the tags, and recording a justified priority opinion (value + effort) with a per-workspace relative rank. Use whenever an idea capture is handed to you for analysis and persistence through the /api/ideas write channel.
+description: Analyze a captured idea for the DSH Ideas board and persist the full markdown analysis as the card body (replacing the human draft), improving the title when a clearer one exists, assigning the tags, and recording a justified priority opinion (value + effort) with a per-workspace relative rank. Use whenever an idea capture is handed to you for analysis and persistence through the ideas_* agent tools (preferred) or the /api/ideas write channel.
 whenToUse: The "Start AI analysis and create the idea" capture flow on the DSH Ideas board - a human draft (title, body, suggested tags, optional priority hints) must be analyzed and written as an idea card with value/effort and a per-workspace rank.
 ---
 
@@ -87,7 +87,9 @@ skill.
    WHOLE tag list, so a tag you keep must be sent back with the promptPrefix it
    already had - dropping it here silently erases an instruction the human wrote.
    Never invent one, and never rewrite one: copy it verbatim, and send
-   { "name": "..." } only for a tag that has none.
+   { "name": "..." } only for a tag that has none. Over the ideas_update tool
+   this is automatic: a kept tag sent by name inherits its stored promptPrefix,
+   so the verbatim rule binds the HTTP spelling, not the tool one.
 
 5. VALUE / EFFORT - scale 1 = low, 2 = medium, 3 = high.
 6. RANK - ranks are RELATIVE per workspace: the rank is the 1-based position
@@ -105,7 +107,13 @@ skill.
 ## Bounded context loading (ideas #64 and #65)
 
 The board can contain long analyses. Context loading is summary-first and the
-analyst MUST follow this order:
+analyst MUST follow this order, in whichever transport the run uses (see the
+Transport section below). The tool spelling of the same discipline: read the
+filtered metadata with ideas_list (workspaceId, status, limit/offset - follow
+its nextOffset until matched is exhausted), then the complete target body
+with ideas_get. The numbered steps are written in their HTTP spelling; over
+the tools, read them with those two substitutions and nothing else changes:
+same selectors, same target-only body rule, same escalation contract.
 
 1. GET <origin>/api/ideas/state?view=summary with the narrowest selectors. For
    a capture, add workspaceId=<capture-workspace>, status=open, and
@@ -196,9 +204,55 @@ is loaded, and a tool restriction can remove it - run solo and say so in one
 clause of the final report (for example: no delegation tool, analysis run
 solo). Never invent, stub or simulate a sub-agent to satisfy this section.
 
+## Transport: the tools first, HTTP as the web fallback
+
+Two transports reach the same ledger through the same Host gate, and they
+are not interchangeable: which one your run can use is a fact about where
+the board page was served, not a preference.
+
+PREFERRED - the ideas_* agent tools, when your catalog offers them. They
+run in-process on the Host, so they need no URL, no header and no cookie,
+and they work identically from the web GUI and from the DSH Desktop shell:
+
+    ideas_list    filtered metadata page (follow nextOffset)
+    ideas_get     one complete record: body, relations, activity, follow-ups
+    ideas_capture   CREATE spelling: title, body, summary, tags, workspaceId
+    ideas_update    UPDATE spelling: title, body, summary, tags, workspaceId,
+                    value, effort, rationale (relations and ranked moves
+                    stay with their tools below; a kept tag sent by name
+                    keeps its stored promptPrefix)
+    ideas_triage    the priority opinion and the per-workspace rank
+    ideas_relate    relatesTo / blocks by add and remove
+    ideas_merge     sourceId (the duplicate) into targetId (the survivor)
+
+FALLBACK - HTTP, on the web transport only. The launch prompt tells you
+the exact server origin when the page was served over http loopback, and
+the write channel below is the contract for that case.
+
+DESKTOP IS NOT AN HTTP FALLBACK. When the board runs in the DSH Desktop
+shell, the page origin is a desktop-shell origin (dsh-app://app): it is
+not a URL a shell agent can fetch, and translating it into a loopback
+address does not help - the Host answers 401 unauthorized in plain text.
+That 401 is the Host's own Desktop auth gate, NOT this plugin's fence
+(the fence would accept a loopback request carrying the markers below,
+and refuses marker-less ones with 403, a different answer). In Desktop
+the Host requires a per-host session cookie (dsh-desktop-session) that
+the Electron shell generates, attaches to the requests IT forwards for
+the page, and deliberately never exposes to the page, to a shell agent,
+or to any subprocess: there is no header, marker or cookie value you can
+supply from a session to pass it, and none may be hunted for (no DevTools/CDP
+side channels, no reading the shell's secrets). A guessed cookie earns
+the same 401. So in Desktop: tools exclusively, and if the tools are
+absent from your catalog, ESCALATE per the contract above - say the
+tool channel is missing - instead of retrying HTTP variations, starting
+a second Host, or touching the ledger file (single-writer: the file is
+never yours to edit, whatever the transport).
+
 ## The write channel
 
-The launch prompt tells you the exact server origin. The full, backward-
+The launch prompt tells you the exact server origin on the web transport;
+with the tools present, this section is the fallback contract and the
+Transport section above governs. The full, backward-
 compatible GET <origin>/api/ideas/state contract remains available for backups
 and tooling, but the analyst MUST use view=summary, its explicit truncation
 metadata, and single-idea reads as described above.
@@ -254,12 +308,16 @@ Procedure:
 3. CREATE when no duplicate exists, or UPDATE the resolved duplicate. Then
    TRIAGE the same card. Use the returned id and ideaNumber and re-read the
    single target to confirm the stored body, summary, tags, value, effort, rank,
-   and rationale landed.
+   and rationale landed. Over the tools: ideas_capture / ideas_update, then
+   ideas_triage, then ideas_get to confirm - identical verbs, identical gate.
 
 Rules:
 
 - Never read or modify an idea of another workspace; never touch the generic group.
 - The channel refuses requests missing the headers above (403), and bodies over 64 KiB.
+- A 401 unauthorized in Desktop is the Host's shell-cookie gate (Transport
+  section), not missing markers: never answer it with more headers, a
+  translated loopback origin, or a cookie hunt. Tools, or escalate.
 - With PowerShell, send JSON as UTF-8 bytes ([Text.Encoding]::UTF8.GetBytes(...)).
 - "runStatus" and "runSessionId" are HOST-WRITTEN system fields: they describe a
   launched execution and the wire gate rejects them in a patch or an
@@ -350,7 +408,11 @@ procedure above for that run:
   answered - the prompt names the exact idea id to work on.
 - You MUST issue an update verb on that idea id (final title, your full
   markdown analysis body, your FRESH summary, tags as OBJECTS) and then a
-  triage verb on the SAME idea id.
+  triage verb on the SAME idea id. Over the tools - the Desktop spelling,
+  and the preferred one everywhere: ideas_update on that idea id, then
+  ideas_triage on the SAME idea id, and never ideas_capture. The tool
+  writes carry the agent-tool initiator instead of ai-reanalyze; that is
+  the same provenance in the tool channel's spelling, not a different run.
 - Rank history matters: keep the existing rank unless your analysis actually
   justifies a different position - an unjustified re-rank churns the backlog.
   ideaNumber and createdAt are never yours to change.
@@ -372,6 +434,10 @@ duplicates another ALREADY IN THE LEDGER, reconcile them with one merge verb
 instead of leaving two cards that both claim the same value:
 
     { "kind": "merge", "sourceId": "<the duplicate>", "targetId": "<the survivor>", "mode": "keepTargetRank" }
+
+Over the tools the same verb is ideas_merge(sourceId=<the duplicate>,
+targetId=<the survivor>, mode=keepTargetRank) - and on Desktop it is the
+only spelling available; the direction rule below binds both.
 
 - sourceId is the idea that FOLDS IN and gets archived; targetId is the one
   that SURVIVES. Pick the survivor deliberately: the better-analysed, more

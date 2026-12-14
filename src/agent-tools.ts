@@ -3,10 +3,10 @@
  *
  * Until now an agent that wanted to write an idea had to hand-build the
  * `{requestId, action, initiator}` envelope, survive the PowerShell/BOM traps
- * of doing it from a shell, and know the re-rank policy by heart. These seven
+ * of doing it from a shell, and know the re-rank policy by heart. These nine
  * tools are the DSH-native counterpart of the board UI, exactly as the task
- * board's own `task_board_*` tools are: any session can capture, triage, relate,
- * launch and settle idea work without a browser.
+ * board's own `task_board_*` tools are: any session can capture, update,
+ * triage, relate, merge, launch and settle idea work without a browser.
  *
  * Three rules make this surface trustworthy rather than merely convenient:
  *
@@ -27,7 +27,7 @@
  * rather than as thrown errors, and every read is bounded.
  *
  * The relations (`relatesTo`, `blocks`, and the DERIVED `blockedBy`) are the
- * reason this surface grew a seventh tool: the ledger has carried them, but
+ * reason this surface grew a relate tool: the ledger has carried them, but
  * they rode only on the HTTP patch, so an agent asked to state
  * one had to hand-build an envelope — or go read the plugin's source to find out
  * the model had one at all. Two rules keep that surface honest:
@@ -49,7 +49,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import { IDEA_RELATION_LIMIT, ideaBlockedBy, normalizeRelationIds, rankBlockConflicts, type IdeaRecord } from './core/ideas.ts'
+import { IDEA_RELATION_LIMIT, IDEA_TAG_LIMIT, IDEAS_MERGE_MODES, ideaBlockedBy, normalizeRelationIds, rankBlockConflicts, type IdeaMergeMode, type IdeaRecord, type IdeaTag } from './core/ideas.ts'
 import {
   buildIdeasReadSnapshot,
   parseActionEnvelope,
@@ -72,8 +72,10 @@ export const IDEAS_TOOL_NAMES = [
   'ideas_list',
   'ideas_get',
   'ideas_capture',
+  'ideas_update',
   'ideas_triage',
   'ideas_relate',
+  'ideas_merge',
   'ideas_launch',
   'ideas_review',
 ] as const
@@ -187,6 +189,52 @@ function readTagNames(args: Record<string, unknown>): string[] | undefined {
   return names.length === 0 ? undefined : names
 }
 
+/**
+ * Read the tag list of an UPDATE: the complete replacement list, or undefined
+ * when the caller sent no `tags` at all (absent leaves the stored list alone).
+ *
+ * Entries may be plain names (the capture spelling) or wire objects
+ * `{name, promptPrefix?}`. The one asymmetry with capture is deliberate and
+ * load-bearing: a name that already sits on the idea inherits that tag's
+ * stored `promptPrefix` verbatim when the caller sent none, because the wire
+ * patch replaces the WHOLE list — resending a kept tag by name alone would
+ * otherwise erase a human-written launch line without a word. An explicit
+ * `promptPrefix` (even blank, which normalizes away) is the caller's word;
+ * only an ABSENT one inherits. An empty result is the caller's `null` (clear):
+ * the wire gate refuses a present-but-empty tag array, exactly as over HTTP.
+ *
+ * @param args - the raw tool arguments.
+ * @param existing - the idea's stored tags, the inheritance source.
+ * @returns the replacement list, `null` to clear, or undefined when absent.
+ */
+function readUpdateTags(args: Record<string, unknown>, existing: readonly IdeaTag[] | undefined): IdeaTag[] | null | undefined {
+  if (!Array.isArray(args.tags)) return undefined
+  const inherited = new Map((existing ?? []).map(tag => [tag.name, tag.promptPrefix] as const))
+  const tags: IdeaTag[] = []
+  const seen = new Set<string>()
+  for (const entry of args.tags) {
+    let name: string | undefined
+    let prefix: string | undefined
+    let prefixSent = false
+    if (typeof entry === 'string') {
+      name = entry.trim()
+    } else if (typeof entry === 'object' && entry !== null) {
+      const row = entry as Record<string, unknown>
+      if (typeof row.name !== 'string') continue
+      name = row.name.trim()
+      if ('promptPrefix' in row) {
+        prefixSent = true
+        prefix = typeof row.promptPrefix === 'string' && row.promptPrefix.trim() !== '' ? row.promptPrefix : undefined
+      }
+    }
+    if (name === undefined || name === '' || seen.has(name)) continue
+    seen.add(name)
+    const kept = prefixSent ? prefix : inherited.get(name)
+    tags.push(kept === undefined ? { name } : { name, promptPrefix: kept })
+  }
+  return tags.length === 0 ? null : tags
+}
+
 /* --- the shared write path ------------------------------------------------ */
 
 /**
@@ -270,7 +318,7 @@ function ideaSummary(idea: IdeaRecord, ideas: readonly IdeaRecord[]): Record<str
     status: idea.status,
     ...(idea.summary === undefined ? {} : { summary: idea.summary }),
     ...(idea.workspaceId === undefined ? {} : { workspaceId: idea.workspaceId }),
-    ...(idea.tags === undefined ? {} : { tags: idea.tags.map(tag => tag.name) }),
+    ...(idea.tags == null ? {} : { tags: idea.tags.map(tag => tag.name) }),
     ...(idea.value === undefined ? {} : { value: idea.value }),
     ...(idea.effort === undefined ? {} : { effort: idea.effort }),
     ...(idea.rank === undefined ? {} : { rank: idea.rank }),
@@ -599,6 +647,99 @@ function buildCaptureTool(host: IdeasToolHost): IdeasToolDefinition {
   }
 }
 
+/**
+ * The analyst write channel's missing half: `ideas_capture` is create-only,
+ * so a re-analysis (or a duplicate routed onto an existing card) had no
+ * sanctioned write at all and fell back to hand-built HTTP — which the
+ * Desktop shell's cookie gate refuses before this plugin's fence is even
+ * reached. This tool wraps the same `update` verb through the same envelope
+ * gate ({@link submitAction}), so it works in every transport: it never
+ * leaves the Host process.
+ *
+ * Two wire-patch keys are deliberately NOT offered here, each because a
+ * sibling tool already owns its semantics without the foot-gun:
+ *  - `rank` — the plain update stores a rank without shifting the group;
+ *    moving a card inside its backlog is {@link buildTriageTool}'s job.
+ *  - `relatesTo` / `blocks` — a replacement list erases unnamed edges;
+ *    `ideas_relate` computes the complete list from the stored one.
+ */
+function buildUpdateTool(host: IdeasToolHost): IdeasToolDefinition {
+  return {
+    name: 'ideas_update',
+    description: [
+      'Update an existing idea in place: title, body, summary, tags, workspace and the plain priority opinion (value/effort/rationale). This is the write a re-analysis lands with — update the named idea, never capture a second card.',
+      'Only the fields you pass change; an omitted field is untouched. A present `tags` REPLACES the whole tag list (an empty array clears it): a kept tag sent by name keeps its stored promptPrefix, and relations are NOT edited here — use ideas_relate for those, and ideas_triage to move the card inside its open backlog (rank).',
+      'An empty summary or workspaceId clears that field, as over HTTP. Answers with the updated card, its three relation lines, and any rank conflicts.',
+      'Triggers: 更新想法, 修改补录, update idea, edit idea, re-analyze write-back, 修改想法.',
+    ].join(' '),
+    parameters: {
+      type: 'object',
+      properties: {
+        ideaId: { type: 'string', description: 'Idea id to update, as reported by ideas_list, ideas_get or ideas_capture.' },
+        title: { type: 'string', description: 'New title (one sentence, at most 200 chars). A blank title is refused.' },
+        body: { type: 'string', description: 'The complete replacement body as markdown (the wire patch replaces, never appends).' },
+        summary: { type: 'string', description: 'Compact abstract (at most 300 chars). An empty string (or null) clears it.' },
+        workspaceId: { type: 'string', description: 'Workspace to re-home the idea to. An empty string clears it (the generic group).' },
+        tags: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'The COMPLETE new tag list: names, or {name, promptPrefix} objects. A kept tag sent by name inherits its stored promptPrefix; an empty array clears every tag. Omit tags to leave the list untouched.',
+        },
+        value: { type: 'number', description: 'Value score (1..3 by house convention). For a ranked move use ideas_triage.' },
+        effort: { type: 'number', description: 'Effort score (1..3 by house convention).' },
+        rationale: { type: 'string', description: 'Why this ranking, in one or two sentences. An empty string clears it.' },
+      },
+      required: ['ideaId'],
+    },
+    output: { schema: {}, render: renderJson },
+    async execute(args) {
+      const raw = typeof args === 'object' && args !== null ? args as Record<string, unknown> : {}
+      const ideaId = readString(raw, 'ideaId')
+      if (ideaId === undefined) return refused('invalid-arguments', 'ideaId is required')
+      const before = host.idea(ideaId)
+      if (before === undefined) return refused('idea-not-found', `no idea with id ${ideaId}`)
+      const patch: Record<string, unknown> = {}
+      if (typeof raw.title === 'string') {
+        if (raw.title.trim() === '') return refused('invalid-arguments', 'title cannot be blank')
+        patch.title = raw.title
+      }
+      if (typeof raw.body === 'string') patch.body = raw.body
+      if (raw.summary !== undefined) {
+        if (raw.summary === null) patch.summary = null
+        else if (typeof raw.summary === 'string') patch.summary = raw.summary.trim() === '' ? null : raw.summary
+        else return refused('invalid-arguments', 'summary must be a string or null')
+      }
+      if (raw.workspaceId !== undefined) {
+        if (typeof raw.workspaceId !== 'string') return refused('invalid-arguments', 'workspaceId must be a string')
+        patch.workspaceId = raw.workspaceId.trim()
+      }
+      const tags = readUpdateTags(raw, before.tags)
+      if (tags !== undefined) {
+        if (tags !== null && tags.length > IDEA_TAG_LIMIT) {
+          return refused('tag-limit', `a tag list holds at most ${IDEA_TAG_LIMIT} tags, this update would make ${tags.length}`)
+        }
+        patch.tags = tags
+      }
+      const value = readNumber(raw, 'value')
+      const effort = readNumber(raw, 'effort')
+      if (value !== undefined) patch.value = value
+      if (effort !== undefined) patch.effort = effort
+      if (raw.rationale !== undefined) patch.rationale = typeof raw.rationale === 'string' ? raw.rationale : ''
+      if (Object.keys(patch).length === 0) return refused('nothing-to-record', 'pass at least one of title, body, summary, workspaceId, tags, value, effort or rationale')
+      const answer = submitAction(host, { kind: 'update', ideaId, patch })
+      if (!isOk(answer)) return answer
+      const ideas = host.snapshot().ideas
+      const after = host.idea(ideaId) ?? before
+      return json({
+        ok: true,
+        idea: ideaSummary(after, ideas),
+        relations: relationViewsOf(ideas, after),
+        rankConflicts: rankConflictsIn(ideas, ideaId),
+      })
+    },
+  }
+}
+
 function buildTriageTool(host: IdeasToolHost): IdeasToolDefinition {
   return {
     name: 'ideas_triage',
@@ -776,6 +917,64 @@ function buildRelateTool(host: IdeasToolHost): IdeasToolDefinition {
   }
 }
 
+/**
+ * Duplicate reconciliation over the tool channel: the analyst skill has
+ * always carried the `merge` verb over HTTP, but a session with no HTTP
+ * route to the ledger (Desktop) could not perform it at all. Same envelope
+ * gate as every other write ({@link submitAction}); the ledger keeps the
+ * same-workspace refusal and the one-commit reconciliation.
+ */
+function buildMergeTool(host: IdeasToolHost): IdeasToolDefinition {
+  return {
+    name: 'ideas_merge',
+    description: [
+      'Merge a duplicate idea into the one that survives: the sourceId idea folds into the targetId idea and is archived, in one commit.',
+      'sourceId is THE DUPLICATE that folds in; targetId is THE SURVIVOR. The direction is the whole point — to say "this card duplicates that one", the card is the sourceId. Both ids must sit in the same workspace or the Host refuses the merge.',
+      'The survivor keeps its own title, body and summary; the loser contributes its tags (unioned on), its follow-up lineage and, with mode takeSourceRank, its position. mode defaults to keepTargetRank.',
+      'Answers with the survivor and the archived source, plus any rank conflicts on the survivor.',
+      'Triggers: 合并想法, 重复想法, merge ideas, duplicate idea, 去重.',
+    ].join(' '),
+    parameters: {
+      type: 'object',
+      properties: {
+        sourceId: { type: 'string', description: 'The DUPLICATE idea id: it folds into the survivor and is archived.' },
+        targetId: { type: 'string', description: 'The SURVIVOR idea id: it stays open with its own content.' },
+        mode: { type: 'string', enum: [...IDEAS_MERGE_MODES], description: 'keepTargetRank (default): the survivor stays where it is. takeSourceRank: the survivor takes the duplicate\'s position.' },
+      },
+      required: ['sourceId', 'targetId'],
+    },
+    output: { schema: {}, render: renderJson },
+    async execute(args) {
+      const raw = typeof args === 'object' && args !== null ? args as Record<string, unknown> : {}
+      const sourceId = readString(raw, 'sourceId')
+      const targetId = readString(raw, 'targetId')
+      if (sourceId === undefined) return refused('invalid-arguments', 'sourceId is required')
+      if (targetId === undefined) return refused('invalid-arguments', 'targetId is required')
+      if (sourceId === targetId) return refused('invalid-arguments', 'sourceId and targetId must be two different ideas')
+      if (host.idea(sourceId) === undefined) return refused('idea-not-found', `no idea with id ${sourceId}`)
+      if (host.idea(targetId) === undefined) return refused('idea-not-found', `no idea with id ${targetId}`)
+      const modeRaw = readString(raw, 'mode')
+      const mode: IdeaMergeMode = modeRaw === undefined ? 'keepTargetRank' : modeRaw as IdeaMergeMode
+      if (!(IDEAS_MERGE_MODES as readonly string[]).includes(mode)) {
+        return refused('invalid-arguments', `mode must be one of ${IDEAS_MERGE_MODES.join(', ')}`)
+      }
+      const answer = submitAction(host, { kind: 'merge', sourceId, targetId, mode })
+      if (!isOk(answer)) return answer
+      const ideas = host.snapshot().ideas
+      const survivor = ideas.find(entry => entry.id === targetId)
+      const source = ideas.find(entry => entry.id === sourceId)
+      if (survivor === undefined) return refused('not-found', 'the merge was accepted but the survivor could not be read back')
+      return json({
+        ok: true,
+        idea: ideaSummary(survivor, ideas),
+        ...(source === undefined ? {} : { source: ideaSummary(source, ideas) }),
+        relations: relationViewsOf(ideas, survivor),
+        rankConflicts: rankConflictsIn(ideas, targetId),
+      })
+    },
+  }
+}
+
 function buildLaunchTool(host: IdeasToolHost): IdeasToolDefinition {
   return {
     name: 'ideas_launch',
@@ -898,7 +1097,7 @@ function isOk(answer: Json): boolean {
 }
 
 /**
- * Build the seven ideas tools for one Host service.
+ * Build the nine ideas tools for one Host service.
  * @param host - the Host service face (satisfied by `IdeasHostService`).
  * @returns the tool definitions, in {@link IDEAS_TOOL_NAMES} order.
  */
@@ -907,8 +1106,10 @@ export function buildIdeasTools(host: IdeasToolHost): IdeasToolDefinition[] {
     buildListTool(host),
     buildGetTool(host),
     buildCaptureTool(host),
+    buildUpdateTool(host),
     buildTriageTool(host),
     buildRelateTool(host),
+    buildMergeTool(host),
     buildLaunchTool(host),
     buildReviewTool(host),
   ]
@@ -939,7 +1140,7 @@ export function resolveToolRegistry(ctx: Context): IdeasToolRegistry | undefined
 }
 
 /**
- * Register the six `ideas_*` tools, and only when the board is enabled.
+ * Register the nine `ideas_*` tools, and only when the board is enabled.
  *
  * Registration is idempotent per registry and disposed with the fiber that owns
  * it: a `tools` service that activates (or is replaced) after this row is

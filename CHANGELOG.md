@@ -6,6 +6,28 @@ end-to-end API contract lives in [`SKILL.md`](SKILL.md).
 
 Versions before 0.3.0 predate this file.
 
+## Unreleased
+
+### Fixed
+
+- **AI capture and re-analysis now work inside DSH Desktop.** Analyst
+  sessions started from the board used to receive the desktop page origin
+  as if it were a fetchable address; direct HTTP from the session then
+  failed with `401 unauthorized` at the Desktop shell's own auth gate, and
+  the session had no sanctioned way to write the card (the agent tools
+  could create, but not update). Launch prompts now prefer the in-process
+  `ideas_*` tools in every transport — including two new ones,
+  `ideas_update` (the re-analysis write-back) and `ideas_merge` — and use
+  HTTP only as the web fallback. The analyst skill documents the Desktop
+  `401` for what it is: the shell's session cookie, deliberately never
+  handed to a page or an agent, not a set of missing headers.
+- **The model picker is visible while the model catalog loads.** The
+  capture, re-analyze, find-similar and launch modals now show the picker
+  (disabled, with a loading hint) from the moment they open and hold their
+  submit button until the catalog answers, instead of rendering no choice
+  at all until it lands — a prompt click during that window used to launch
+  on the session default without the choice ever having been on screen.
+
 ## 0.13.2 - 2026-12-14
 
 ### Fixed

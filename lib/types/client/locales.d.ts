@@ -234,6 +234,7 @@ export declare const fr: {
     'new.modelFilterPlaceholder': string;
     'new.modelSessionDefault': string;
     'new.modelHint': string;
+    'new.modelLoading': string;
     'new.reasoningEffort': string;
     'new.reasoningEffortDefault': string;
     'new.sessionWorkspaceHint': string;
@@ -861,6 +862,7 @@ export declare const en: {
     'new.modelFilterPlaceholder': string;
     'new.modelSessionDefault': string;
     'new.modelHint': string;
+    'new.modelLoading': string;
     'new.reasoningEffort': string;
     'new.reasoningEffortDefault': string;
     'new.sessionWorkspaceHint': string;
@@ -1504,6 +1506,7 @@ export declare const zh: {
     'new.modelFilterPlaceholder': string;
     'new.modelSessionDefault': string;
     'new.modelHint': string;
+    'new.modelLoading': string;
     'new.reasoningEffort': string;
     'new.reasoningEffortDefault': string;
     'new.sessionWorkspaceHint': string;
