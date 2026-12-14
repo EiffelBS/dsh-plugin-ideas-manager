@@ -6,7 +6,7 @@
                      "dsh",
                      "dsh-plugin"
                  ],
-    "version":  "0.13.2",
+    "version":  "0.14.0",
     "type":  "module",
     "main":  "lib/index.js",
     "types":  "lib/types/index.d.ts",
