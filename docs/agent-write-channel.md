@@ -108,6 +108,25 @@ behind the tools; a non-http shell origin emits tool-only instructions
 and never presents the shell origin as a fetch base. The ledger stays
 single-writer throughout — no second Host instance, no direct file edit.
 
+### External agents (another harness, same machine)
+
+A session of a *different* harness has no `ideas_*` tools and no
+`DSH_WEB_URL` unless a DSH shell spawned it. Two facts cause the classic
+failure ("I cannot reach 3080"): the Desktop Host port is **dynamic**
+(there is no fixed web port to assume — 3080 is historical), and every
+outside HTTP caller meets the Desktop gate above. The discovery protocol
+is `scripts/find-ideas-host.mjs`: env candidate first, then loopback
+listeners owned by the DSH process, one bounded probe each, verdict per
+candidate (web transport vs Desktop gate), all answering Hosts listed.
+The script writes nothing. On `desktop-gate`, the outside agent's
+sanctioned moves are: **read** the ledger file read-only
+(`<DSH_HOME>/ideas/ledger-v2.json`, the Host stays its single writer),
+and **hand writes to a DSH session** — board capture/re-analyze, or a
+DSH chat instructed to use the `ideas_*` tools with the prepared
+title/body/tags/priority payload. Retrying HTTP variations, hunting for
+the shell cookie, assuming 3080, or editing the ledger file are all
+refused paths, and the script's hand-off text says so verbatim.
+
 ## Envelope
 
 ```jsonc

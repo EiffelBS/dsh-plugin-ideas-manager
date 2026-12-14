@@ -141,6 +141,34 @@ Discipline the tools keep, and so must you:
   mirrored card's prompt is an immutable content field after its first
   execution, so a snapshot written into it would outlive the dependency it names.
 
+## Agents on another harness (no `ideas_*` tools of their own)
+
+An agent session of a *different* harness on the same machine has no
+`ideas_*` tools and usually no `DSH_WEB_URL` in its environment. It must
+never assume a fixed port: the production setup is DSH Desktop on a
+**dynamic** loopback port (3080 is a historical web port, not where the
+board lives today). Discovery is one bounded, read-only command:
+
+```sh
+node scripts/find-ideas-host.mjs          # add --json for machine output
+```
+
+It tries `DSH_WEB_URL`, then loopback listeners owned by the DSH process,
+probes each with one bounded read, and prints the transport verdict:
+
+- **`web-markers-accepted`** — HTTP with the same-origin markers works;
+  follow the envelope contract below.
+- **`desktop-gate` (401)** — this *is* the DSH Host, and outside HTTP
+  writes are refused by design (the shell's session cookie is never
+  handed out). Do not retry headers, cookies or ports. To **write**, hand
+  the capture to a DSH session (board capture / re-analyze, or any DSH
+  chat told to use `ideas_capture` / `ideas_update` / `ideas_triage` /
+  `ideas_merge`). To **read**, inspect
+  `<DSH_HOME>/ideas/ledger-v2.json` read-only — never write it (the Host
+  is the single writer; never start a second Host on the same home).
+- Several Hosts may answer at once; the script lists them all and
+  prefers the env/`--port` candidate — confirm it is the board you mean.
+
 ## Per-idea activity log
 
 Every idea keeps a bounded append-only `events[]` (the last 50 entries) of

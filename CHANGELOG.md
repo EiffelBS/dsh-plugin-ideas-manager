@@ -21,6 +21,13 @@ Versions before 0.3.0 predate this file.
   HTTP only as the web fallback. The analyst skill documents the Desktop
   `401` for what it is: the shell's session cookie, deliberately never
   handed to a page or an agent, not a set of missing headers.
+- **Agents on other harnesses can find the board.** A new
+  `scripts/find-ideas-host.mjs` discovers the live DSH Host (the Desktop
+  port is dynamic — no fixed web port exists any more), classifies the
+  transport from one bounded probe, and prints the exact hand-off: on
+  Desktop, writes go to a DSH session's tools while the ledger stays
+  read-only for outsiders. The skill and the write-channel doc now spell
+  out that protocol instead of leaving each outside agent to guess a port.
 - **The model picker is visible while the model catalog loads.** The
   capture, re-analyze, find-similar and launch modals now show the picker
   (disabled, with a loading hint) from the moment they open and hold their

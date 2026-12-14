@@ -25,6 +25,8 @@ scripts/*
 !scripts/changelog-notes.mjs
 !scripts/changelog-notes.d.mts
 !scripts/scan-mojibake.mjs
+!scripts/find-ideas-host.mjs
+!scripts/find-ideas-host.d.mts
 
 # Hand-written wire payloads kept at the root while iterating on a verb (they
 # are copies of POST /api/ideas/action bodies, so they carry idea titles).
