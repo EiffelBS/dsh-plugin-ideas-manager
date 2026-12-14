@@ -180,7 +180,7 @@ function checkFacts(source: string, text: string | undefined, facts: readonly Fa
 }
 
 describe('shell contract: cross-panel navigation hooks', () => {
-  describe('web profile (the 3080 shell bundle set)', () => {
+  describe('web profile (the default web shell bundle set)', () => {
     for (const fact of FACTS) {
       const text = readFromProfile('web', fact.pkg)
       it(`${fact.id} [web]`, () => {

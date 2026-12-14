@@ -721,8 +721,9 @@ loopback port with a per-host token (`<DSH_HOME>/ideas/agent-bridge-token`,
 published port in `agent-bridge.json` beside it) and serves the same reads
 and action envelopes there. `scripts/find-ideas-host.mjs` finds the live
 Host — bridge first, then the environment, then process-owned listeners —
-and prints which transport answered. The Desktop port is dynamic; there is
-no fixed web port to assume any more.
+and prints which transport answered. The Host port is per-deployment
+(configurable on web, dynamic in the Desktop shell) — discover it, and
+never assume a fixed port.
 
 Relations come along with the reads: every row a list returns carries what a card
 is related to, what it **blocks**, and — derived, because it is declared on the

@@ -28,7 +28,8 @@ Versions before 0.3.0 predate this file.
   action envelopes as the board, writes always stamped as agent writes),
   and `scripts/find-ideas-host.mjs`, which discovers the live Host —
   bridge first, then the environment, then process-owned listeners (the
-  Desktop port is dynamic; no fixed web port exists any more) — classifies
+  Host port is per-deployment — configurable on web, dynamic in the
+  Desktop shell — never a fixed port to assume) — classifies
   the transport from one bounded probe, and prints the exact hand-off.
   Rotate the bridge token by deleting its file and restarting the Host.
   The skill and the write-channel doc now spell out that protocol instead

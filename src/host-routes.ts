@@ -181,7 +181,7 @@ export function makeIdeasRoutes(
       // ?view=list serves the deferred-body projection (list fields
       // + a short excerpt) so a 140-card board poll stays a fraction of the
       // full payload. The DEFAULT stays the full snapshot: backups and
-      // tooling (restore-3080-ideas, migration scripts) read GET /state and
+      // tooling (restore/migration scripts) read GET /state and
       // must keep seeing bodies.
       //
       // view=summary|detail is a separate additive contract with

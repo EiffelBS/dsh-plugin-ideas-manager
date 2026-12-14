@@ -92,7 +92,7 @@ The `AboutPanel` is purely presentational and has no host-specific dependencies.
 
 ## Policy Notes
 
-- **Never** assume a fixed web port for the live board: the production setup is DSH Desktop on a dynamic loopback port (discover it with `scripts/find-ideas-host.mjs`; `3080` is a historical web port no longer in use). For test instances use `3099` or `3101` with a scratch `DSH_HOME`, never the live home.
+- **Never** assume a fixed port for the live board: the Host port is per-deployment (web: configurable, its historical default included; Desktop shell: dynamic) — discover it with `scripts/find-ideas-host.mjs`. For test instances pick ports nothing live uses (e.g. `3099`, `3101`) with a scratch `DSH_HOME`, never the live home.
 - **Never** `git push` without explicit approval.
 - **All** documentation and code comments must be in English.
 - Reusable UI components must be promoted to `eiffelbs-ui` — never duplicated across plugins.

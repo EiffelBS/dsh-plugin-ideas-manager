@@ -28,7 +28,7 @@ const NETSTAT = [
   '  TCP    127.0.0.1:61930          0.0.0.0:0              LISTENING       4242',
   '  TCP    127.0.0.1:9230           0.0.0.0:0              LISTENING       777',
   '  TCP    127.0.0.1:61930          127.0.0.1:51234        ESTABLISHED     4242',
-  '  TCP    0.0.0.0:3080             0.0.0.0:0              LISTENING       999',
+  '  TCP    0.0.0.0:4319             0.0.0.0:0              LISTENING       999',
   '  TCP    192.168.1.20:8080        0.0.0.0:0              LISTENING       555',
   '  UDP    127.0.0.1:5353           *:*                                    111',
 ].join('\n')
@@ -45,7 +45,7 @@ describe('parseNetstatListeners', () => {
     expect(parseNetstatListeners(NETSTAT)).toEqual([
       { port: 61930, pid: 4242 },
       { port: 9230, pid: 777 },
-      { port: 3080, pid: 999 },
+      { port: 4319, pid: 999 },
     ])
   })
 })
@@ -54,12 +54,12 @@ describe('candidatePorts', () => {
   it('probes the DeepSeek-owned listener first, whatever the port number', () => {
     const images = parseTasklist(TASKLIST)
     expect(images.get(4242)).toBe('DeepSeek Harness.exe')
-    expect(candidatePorts(parseNetstatListeners(NETSTAT), images)).toEqual([61930, 3080, 9230])
+    expect(candidatePorts(parseNetstatListeners(NETSTAT), images)).toEqual([61930, 4319, 9230])
   })
 
   it('caps the probe set', () => {
     const images = parseTasklist(TASKLIST)
-    expect(candidatePorts(parseNetstatListeners(NETSTAT), images, 2)).toEqual([61930, 3080])
+    expect(candidatePorts(parseNetstatListeners(NETSTAT), images, 2)).toEqual([61930, 4319])
   })
 })
 
@@ -96,7 +96,7 @@ describe('handoffText', () => {
     expect(text).toContain('401')
     expect(text).toContain('ideas_capture')
     expect(text).toContain('ideas_update')
-    expect(text).toContain('never assume 3080')
+    expect(text).toContain('never assume a fixed port')
     expect(text.toLowerCase()).toContain('read-only')
     expect(text).not.toContain('Origin:')
   })

@@ -34,7 +34,7 @@ per spec layer ("correctif prioritaire ou une evolution differee").
   scales with DOM size, which is why the node counts matter.
 - Test-instance policy honored: validation ONLY on port 3099 with scratch
   DSH_HOME `C:\Users\User\.dsh-ideas-test-3101` (profile ideas-test,
-  node_modules junction to this workspace). The 3080 session was never
+  node_modules junction to this workspace). The live session was never
   touched. The ledger lock is single-writer; the pre-run stale lock
   (dead pid) was cleared and the previous 40-card test ledger was renamed
   `ledger-v2.json.bak-perf` (reversible).
@@ -116,7 +116,7 @@ nodes (proved by test, see section 4).
   invariants: verbs, envelope shape, transactional semantics, single-writer
   lock, request-id dedupe untouched).
 - GET /api/ideas/state default: kept byte-identical (full snapshot) because
-  backups/tooling (restore-3080-ideas, migration scripts) read it.
+  backups/tooling (restore/migration scripts) read it.
 - Rank coherence across 20 successive rank-1 triages, interleaved triage +
   reorder, closed-card triage: asserted green BEFORE the changes (4 tests,
   always-run) and after.
@@ -304,7 +304,7 @@ IDEAS_PERF=1 node node_modules/vitest/vitest.mjs run `
 # full suite
 node node_modules/vitest/vitest.mjs run
 
-# live test instance (NEVER port 3080): scratch DSH_HOME, profile junction
+# test instance (NEVER the live instance's port): scratch DSH_HOME, profile junction
 # points at this workspace, seeded ledger kept from the evaluation run
 $env:DSH_HOME = 'C:\Users\User\.dsh-ideas-test-3101'
 dsh --profile ideas-test --port 3099 --trusted-host 127.0.0.1:3099 --no-open
@@ -366,8 +366,8 @@ behaviour, measured on the shipped component rather than reconstructed.
 ```
 
 A repeat of the same gate gave 881.54 ms / 101.58 ms and a 28.92 ms changed poll.
-A third run, taken later with **four DSH hosts live** on the machine (3080, 3090,
-3199 and the 3207 acceptance instance), gave 905.02 ms / 163.96 ms and a 26.11 ms
+A third run, taken later with **four DSH hosts live** on the machine (the live
+instance, two test instances and the acceptance instance), gave 905.02 ms / 163.96 ms and a 26.11 ms
 changed poll — the same shape, with the windowed arm moving the most because it
 is the shorter one and therefore the most sensitive to contention.
 

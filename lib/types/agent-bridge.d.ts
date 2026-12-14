@@ -2,13 +2,17 @@
  * The agent bridge: a loopback HTTP channel for idea agents that run on a
  * DIFFERENT harness than DSH.
  *
- * Why it exists, in one paragraph. The production setup is DSH Desktop: its
- * Host listens on a dynamic loopback port behind the shell's auth gate,
- * whose cookie is deliberately never handed to a page or an agent process.
- * A DSH session writes through the in-process `ideas_*` tools and never
- * meets that gate — but an agent on another harness has no such tools, and
- * its direct HTTP to the board Host answers 401 before this plugin's fence
- * is even reached. Handing that agent the shell cookie would widen a
+ * Why it exists, in one paragraph. A board can be served two ways, and an
+ * outside agent may assume neither: by `dsh web` on a configurable loopback
+ * port (its historical default proves nothing about any given deployment),
+ * or by the Desktop shell, whose embedded Host listens on a dynamic
+ * loopback port behind the shell's auth gate — a cookie deliberately never
+ * handed to a page or an agent process. A DSH session writes through the
+ * in-process `ideas_*` tools and meets neither problem — but an agent on
+ * another harness has no such tools, never knows the port without
+ * discovery, and behind the Desktop gate its direct HTTP to the board Host
+ * answers 401 before this plugin's fence is even reached. Handing that
+ * agent the shell cookie would widen a
  * shell-only credential into every subprocess it spawns, so this plugin
  * does not do that. Instead the bridge is the plugin's OWN listener: a
  * separate loopback port, owned by this plugin process, authenticated by a

@@ -4,10 +4,11 @@
  * transport an outside agent (a session of a NON-DSH harness, with no
  * `ideas_*` tools of its own) can use to talk to it.
  *
- * Why this exists: the production setup is DSH Desktop, whose Host listens
- * on a DYNAMIC loopback port. Agents that assume a fixed web port (3080
- * is the historical one) probe the wrong place and report "cannot reach
- * the board". Discovery order here:
+ * Why this exists: the Host port is per-deployment — `dsh web` takes a
+ * configurable port (its historical default proves nothing about a given
+ * installation) and the Desktop shell embeds its Host on a dynamic port.
+ * Agents that assume any fixed port probe the wrong place and report
+ * "cannot reach the board". Discovery order here:
  *
  *   0. the plugin's agent-bridge discovery file
  *      (`<DSH_HOME>/ideas/agent-bridge.json`, port published by the plugin
@@ -166,7 +167,7 @@ export function handoffText({ url, transport, ledgerPath, tokenPath }) {
   if (transport === 'desktop-gate') {
     return [
       `Found the DSH Desktop Host at ${url}, but its auth gate refuses outside HTTP callers (401): the Desktop shell's session cookie is deliberately never handed to a page or an agent process, and no header set passes it.`,
-      'Do NOT retry with other headers or a guessed cookie, and never assume 3080 or any fixed port (the Desktop port is dynamic; this script found the live one).',
+      'Do NOT retry with other headers or a guessed cookie, and never assume a fixed port (the Host port is per-deployment: configurable on web, dynamic in the Desktop shell; this script found the live one).',
       'To WRITE an idea: hand the capture to a DSH session — the board\'s capture/re-analyze actions, or any DSH chat asked to use its ideas_capture / ideas_update / ideas_triage / ideas_merge tools. Those run in-process on the Host and need no HTTP.',
       `To READ the board yourself: read-only inspection of ${ledgerPath} is sanctioned; writing it directly is NOT (single-writer ledger; never start a second Host on the same DSH_HOME).`,
     ].join('\n')
@@ -277,7 +278,7 @@ async function main(argv) {
   const found = bridge ?? primary
 
   const verdict = found === undefined
-    ? { found: false, candidates: ordered, ledgerPath: ledgerPath, bridge: { infoPath, tokenPath }, next: 'No DSH Ideas Host answered on any candidate. Is DSH Desktop (or dsh web) running on this machine? Note the Desktop port is dynamic — never assume 3080.' }
+    ? { found: false, candidates: ordered, ledgerPath: ledgerPath, bridge: { infoPath, tokenPath }, next: 'No DSH Ideas Host answered on any candidate. Is DSH (Desktop shell or dsh web) running on this machine? Note the Host port is per-deployment — never assume a fixed port.' }
     : {
         found: true,
         ...found,

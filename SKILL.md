@@ -145,9 +145,10 @@ Discipline the tools keep, and so must you:
 
 An agent session of a *different* harness on the same machine has no
 `ideas_*` tools and usually no `DSH_WEB_URL` in its environment. It must
-never assume a fixed port: the production setup is DSH Desktop on a
-**dynamic** loopback port (3080 is a historical web port, not where the
-board lives today). Discovery is one bounded, read-only command:
+never assume a fixed port: the Host port is per-deployment — a web
+server's port is configurable (any historical default proves nothing
+about a given installation) and the Desktop shell embeds its Host on a
+dynamic port. Discovery is one bounded, read-only command:
 
 ```sh
 node scripts/find-ideas-host.mjs          # add --json for machine output

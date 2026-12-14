@@ -112,9 +112,10 @@ single-writer throughout — no second Host instance, no direct file edit.
 
 A session of a *different* harness has no `ideas_*` tools and no
 `DSH_WEB_URL` unless a DSH shell spawned it. Two facts cause the classic
-failure ("I cannot reach 3080"): the Desktop Host port is **dynamic**
-(there is no fixed web port to assume — 3080 is historical), and every
-outside HTTP caller meets the Desktop gate above.
+failure ("I cannot reach the board"): the Host port is per-deployment
+(web: configurable — a historical default port proves nothing about a
+given installation; Desktop shell: dynamic), and behind the Desktop
+gate every outside HTTP caller meets the refusal above.
 
 The sanctioned outside channel is the **agent bridge**
 (`src/agent-bridge.ts`): the plugin's own loopback listener on an
@@ -149,8 +150,8 @@ are: **read** the ledger file read-only (`<DSH_HOME>/ideas/ledger-v2.json`,
 the Host stays its single writer), and **hand writes to a DSH session**
 — board capture/re-analyze, or a DSH chat instructed to use the
 `ideas_*` tools with the prepared title/body/tags/priority payload.
-Retrying HTTP variations, hunting for the shell cookie, assuming 3080,
-or editing the ledger file are all refused paths, and the script's
+Retrying HTTP variations, hunting for the shell cookie, assuming a fixed
+port, or editing the ledger file are all refused paths, and the script's
 hand-off text says so verbatim.
 
 ## Envelope
