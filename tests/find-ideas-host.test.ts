@@ -137,6 +137,8 @@ describe('parseBridgeInfo', () => {
     const paths = bridgeFilePathsOf({ DSH_HOME: 'C:\\dsh-home' }, 'C:\\Users\\u')
     expect(paths.infoPath.endsWith('agent-bridge.json')).toBe(true)
     expect(paths.tokenPath.endsWith('agent-bridge-token')).toBe(true)
-    expect(paths.infoPath).toContain('C:\\dsh-home\\ideas')
+    // Separator-neutral: join() spells the same path with the host
+    // platform's separator, so compare the normalized spelling.
+    expect(paths.infoPath.replaceAll('\\', '/')).toContain('C:/dsh-home/ideas/')
   })
 })
