@@ -307,6 +307,35 @@ interface DshModelsRemote {
 }
 
 /**
+ * The `remote.session` namespace face (Host >= 0.3): flat request objects and
+ * the shared `{ ok, value?, error? }` envelope. `create({ workspaceId })`
+ * resolves the session identity, `selectModel` installs the picked model (and
+ * its reasoning effort) on the fresh session, and `prompt` admits the analyst
+ * prompt the same way the Host runner does host-side. Probed by name and only
+ * used when the legacy client `sessions` service face is absent, so a Host
+ * that still serves the old complete face keeps the proven path.
+ */
+interface DshRemoteSessionFace {
+  create?: (request: { workspaceId?: string; cwd?: string; sessionId?: string }) => Promise<{
+    ok: boolean
+    value?: { sessionId?: string }
+    error?: { code?: string; message?: string }
+  }>
+  prompt?: (request: {
+    requestId: string
+    sessionId: string
+    mode: 'queue' | 'steer'
+    content: readonly { type: 'text'; text: string }[]
+  }) => Promise<{ ok: boolean; value?: { accepted?: boolean }; error?: { code?: string; message?: string } }>
+  selectModel?: (selection: { sessionId: string; provider: string; model: string; reasoningEffort?: string }) => Promise<{
+    ok: boolean
+    value?: { selected: unknown }
+    error?: { code?: string; message?: string }
+  }>
+  modelCatalog?: () => Promise<ModelCatalogResult>
+}
+
+/**
  * The cordis client context this plugin runs under. Only the pieces the model
  * picker needs are typed here: the `sessions` service (create/scope/sessionOf)
  * and the generated Remote namespaces — `remote.models` for the catalog on
@@ -691,7 +720,7 @@ async function launchAnalystSession(
   reveal?: SessionReveal,
 ): Promise<AiLaunchResult> {
   const sessionId = await controller.create({ workspaceId: input.workspaceId })
-  if (input.model !== undefined) {
+    if (input.model !== undefined) {
     const select = selectSource?.selectModel
     if (select !== undefined) {
       try {
@@ -748,6 +777,72 @@ async function launchAnalystSession(
   return { accepted: true }
 }
 
+/** The prompt request identity for a remote launch — the same `ideas-` prefix
+ *  the Host-side runner mints, so a client-launched analyst run is recognisable
+ *  in the session log exactly like a directly launched one. */
+function analystRequestId(): string {
+  let uuid: string | undefined
+  try {
+    uuid = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.()
+  } catch {
+    uuid = undefined
+  }
+  return uuid !== undefined && uuid !== ''
+    ? `ideas-${uuid}`
+    : `ideas-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+/**
+ * The Host >= 0.3 session mechanics: the client `sessions` service no longer
+ * creates sessions (it retains and borrows them), so the analyst session is
+ * created, modelled and prompted through the `remote.session` namespace —
+ * the same flat requests the shell's own session manager sends. A model
+ * rejection stays best-effort (the analyst still runs, on the session
+ * default), exactly like the legacy path; a create or prompt refusal fails
+ * the launch, and the reveal still happens only AFTER the prompt is queued.
+ */
+async function launchAnalystViaRemote(
+  remoteSession: DshRemoteSessionFace,
+  input: { workspaceId: string; model?: ModelChoice },
+  prompt: string,
+  reveal?: SessionReveal,
+): Promise<AiLaunchResult> {
+  const create = remoteSession.create
+  const promptFace = remoteSession.prompt
+  if (typeof create !== 'function' || typeof promptFace !== 'function') {
+    throw new Error('session-face-unavailable')
+  }
+  const created = await create({ workspaceId: input.workspaceId })
+  const sessionId = created?.value?.sessionId
+  if (created?.ok !== true || typeof sessionId !== 'string' || sessionId === '') {
+    throw new Error(`session-create-rejected${created?.error?.code ? `: ${created.error.code}` : ''}`)
+  }
+  if (input.model !== undefined && typeof remoteSession.selectModel === 'function') {
+    try {
+      const selected = await remoteSession.selectModel({
+        sessionId,
+        provider: input.model.provider,
+        model: input.model.model,
+        ...(input.model.reasoningEffort === undefined ? {} : { reasoningEffort: input.model.reasoningEffort }),
+      })
+      if (selected.ok !== true) {
+        console.warn(`[dsh-plugin-ideas-manager] selectModel rejected: ${selected.error?.code ?? 'unknown'}`)
+      }
+    } catch (error) {
+      console.warn('[dsh-plugin-ideas-manager] selectModel failed', error)
+    }
+  }
+  const prompted = await promptFace({
+    requestId: analystRequestId(),
+    sessionId,
+    mode: 'queue',
+    content: [{ type: 'text', text: prompt }],
+  })
+  if (prompted?.ok !== true) throw new Error('session-prompt-rejected')
+  reveal?.(sessionId)
+  return { accepted: true }
+}
+
 /**
  * Defensively resolve the session launcher from a client context. Returns
  * undefined when the "sessions" service is absent or does not expose the
@@ -765,16 +860,38 @@ async function launchAnalystSession(
  * while selection stays on `remote.session.selectModel`. When a half is
  * unavailable the picker hides or the launch keeps the session default; the
  * AI capture itself never depends on either.
+ *
+ * Two launch faces exist. The legacy client `sessions` service
+ * (create/scope/sessionOf) is preferred while a Host serves it complete.
+ * From Host 0.3 that service only retains and borrows sessions — creation,
+ * modelling and prompting moved to the `remote.session` namespace — so a
+ * complete remote face is the fallback, and a Host serving neither resolves
+ * no launcher (the manual Create stays, exactly as before).
+ *
+ * The remote namespaces are probed BY NAME (`ctx.get('remote.models')`):
+ * cordis refuses an uninjected property read, and this plugin deliberately
+ * does not inject `remote.models` — declaring it would keep the client from
+ * ever applying on a Host that predates the namespace. `ctx.get` is the
+ * sanctioned uninjected read; the tracked property read remains the second
+ * chance for contexts that expose the namespaces only as properties.
  */
 export function resolveSessionLauncher(ctx: LauncherClientContext, reveal?: SessionReveal): SessionLauncher | undefined {
   try {
-    const service = ctx.get(SESSIONS_SERVICE)
-    if (typeof service !== 'object' || service === null) return undefined
-    const face = service as Partial<DshSessionsController>
-    if (typeof face.create !== 'function' || typeof face.scope !== 'function' || typeof face.sessionOf !== 'function') {
-      return undefined
+    const getService = (name: string): unknown => {
+      try {
+        return ctx.get(name)
+      } catch {
+        return undefined
+      }
     }
-    const controller = face as DshSessionsController
+    const service = getService(SESSIONS_SERVICE)
+    const face = (typeof service === 'object' && service !== null ? service : undefined) as Partial<DshSessionsController> | undefined
+    const controller = face !== undefined
+      && typeof face.create === 'function'
+      && typeof face.scope === 'function'
+      && typeof face.sessionOf === 'function'
+      ? face as DshSessionsController
+      : undefined
     // Reveal is best-effort in BOTH directions: a shell without a navigation
     // face must not keep the analysis from running, and a navigation that
     // throws must not turn an already-queued run into a failed launch. It is
@@ -798,36 +915,72 @@ export function resolveSessionLauncher(ctx: LauncherClientContext, reveal?: Sess
     // stays on `remote.session`, so a single combined "model source" no longer
     // exists on current Hosts. Preference order is newest-first at each half,
     // with the legacy combined face (the `sessions` service itself, then
-    // `remote.session`) as the fallback for older Hosts. Crucially, accessing
-    // `ctx.remote` throws when `remote` is not injected, and `remote.models`
-    // does not exist on older Hosts, so both reads are defensive — a missing
-    // half only hides the picker or keeps the session default, it never
-    // disables the AI capture itself. Methods are called on their own face
-    // object, never detached: the generated Remote clients may rely on their
-    // receiver.
-    let remoteSession: Partial<DshSessionsController> | undefined
+    // `remote.session`) as the fallback for older Hosts. Each namespace is
+    // read as a tracked property first (the injected `remote.session`), then
+    // BY NAME through `ctx.get` — the read that needs no inject declaration
+    // and so reaches `remote.models` on a Host that serves it. Both reads are
+    // defensive: a missing half only hides the picker or keeps the session
+    // default, it never disables the AI capture itself. Methods are called on
+    // their own face object, never detached: the generated Remote clients may
+    // rely on their receiver.
+    let remoteSession: (Partial<DshSessionsController> & DshRemoteSessionFace) | undefined
     let remoteModels: DshModelsRemote | undefined
     try {
-      remoteSession = (ctx as LauncherClientContext).remote?.session
+      remoteSession = (ctx as LauncherClientContext).remote?.session as (Partial<DshSessionsController> & DshRemoteSessionFace) | undefined
     } catch {
       remoteSession = undefined
+    }
+    if (remoteSession === undefined) {
+      const byName = getService('remote.session')
+      if (typeof byName === 'object' && byName !== null) {
+        remoteSession = byName as Partial<DshSessionsController> & DshRemoteSessionFace
+      }
     }
     try {
       remoteModels = (ctx as LauncherClientContext).remote?.models
     } catch {
       remoteModels = undefined
     }
+    if (remoteModels === undefined) {
+      const byName = getService('remote.models')
+      if (typeof byName === 'object' && byName !== null) {
+        remoteModels = byName as DshModelsRemote
+      }
+    }
+    const remoteFace = remoteSession !== undefined
+      && typeof remoteSession.create === 'function'
+      && typeof remoteSession.prompt === 'function'
+      ? remoteSession
+      : undefined
+    if (controller === undefined && remoteFace === undefined) return undefined
     const catalogOf = remoteModels !== undefined && typeof remoteModels.catalog === 'function'
       ? (): Promise<ModelCatalogResult> => remoteModels.catalog!()
-      : typeof controller.modelCatalog === 'function'
-        ? (): Promise<ModelCatalogResult> => controller.modelCatalog!()
+      : face !== undefined && typeof face.modelCatalog === 'function'
+        ? (): Promise<ModelCatalogResult> => face.modelCatalog!()
         : remoteSession !== undefined && typeof remoteSession.modelCatalog === 'function'
           ? (): Promise<ModelCatalogResult> => remoteSession.modelCatalog!()
           : undefined
+    if (catalogOf === undefined) {
+      // Said once, here, so "no picker" is diagnosable from the console
+      // instead of silently indistinguishable from an unsupported deployment.
+      console.warn('[dsh-plugin-ideas-manager] no model catalog face resolved (remote.models.catalog / modelCatalog): the analyst model picker will be hidden and analyst sessions keep the session default model')
+    }
     const selectSource: Partial<DshSessionsController> | undefined =
-      typeof controller.selectModel === 'function' ? controller
+      controller !== undefined && typeof controller.selectModel === 'function' ? controller
         : remoteSession !== undefined && typeof remoteSession.selectModel === 'function' ? remoteSession
           : undefined
+    const launchVia = (
+      input: { workspaceId: string; model?: ModelChoice },
+      prompt: string,
+    ): Promise<AiLaunchResult> => {
+      if (controller !== undefined) {
+        return launchAnalystSession(controller, selectSource, input, prompt, revealSafely)
+      }
+      if (remoteFace !== undefined) {
+        return launchAnalystViaRemote(remoteFace, input, prompt, revealSafely)
+      }
+      return Promise.reject(new Error('session-face-unavailable'))
+    }
     return {
       launch: async (input: AiCaptureInput): Promise<AiLaunchResult> =>
         // Phase 3: NON-BLOCKING AI capture — the modal closes immediately, like
@@ -837,25 +990,28 @@ export function resolveSessionLauncher(ctx: LauncherClientContext, reveal?: Sess
         // ranking decision to the human in the session. The session is revealed
         // as soon as the run is queued: the report has no other home, and a
         // background session is easy to miss in a Workspace-grouped tree.
-        launchAnalystSession(controller, selectSource, input, buildAnalysisPrompt(input, pageOrigin()), revealSafely),
+        launchVia(input, buildAnalysisPrompt(input, pageOrigin())),
       launchReanalyze: async (input: ReanalyzeInput): Promise<AiLaunchResult> =>
         // re-run the analyst on an EXISTING idea — same session
         // mechanics, dedicated prompt (the overrides carry the no-create /
         // no-recursion rules and the ai-reanalyze initiator).
-        launchAnalystSession(controller, selectSource, input, buildReanalysisPrompt(input, pageOrigin()), revealSafely),
+        launchVia(input, buildReanalysisPrompt(input, pageOrigin())),
       launchFindSimilar: async (input: FindSimilarInput): Promise<AiLaunchResult> =>
         // Find similar: a fresh session judges a BOUNDED candidate set and
         // reports. Same session mechanics, dedicated prompt (the overrides
         // carry the write-nothing / no-merge rules), so it can never mutate
         // the board on its own. Its verdict lives in the session too, so it is
         // revealed the same way.
-        launchAnalystSession(controller, selectSource, input, buildFindSimilarPrompt(input, pageOrigin()), revealSafely),
+        launchVia(input, buildFindSimilarPrompt(input, pageOrigin())),
       listModels: () => modelChoicesOf(catalogOf),
       // The current host session's model: read straight from its
       // `modelSelection` projection (defensively). The board preselects the
       // picker with this so an untouched picker matches the session — the
       // cost-surprise only ever came from rolling to the catalog's first row.
-      currentModel: () => Promise.resolve(currentSessionSelectionOf(controller)),
+      // On a Host whose `sessions` service no longer carries the current
+      // session snapshot this resolves undefined and the picker simply starts
+      // on its explicit "inherit from session" choice.
+      currentModel: () => Promise.resolve(face === undefined ? undefined : currentSessionSelectionOf(face as DshSessionsController)),
     }
   } catch {
     return undefined

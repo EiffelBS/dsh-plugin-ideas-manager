@@ -6,6 +6,23 @@ end-to-end API contract lives in [`SKILL.md`](SKILL.md).
 
 Versions before 0.3.0 predate this file.
 
+## Unreleased
+
+### Fixed
+
+- **The analyst model picker is back in the AI capture sheet and the
+  re-analyze popup.** On current Host versions the model catalog was read
+  through a door the page may not open without declaring it first, so the
+  catalog always came back empty and both popups launched on the session
+  default model without ever offering a choice. The catalog is now looked
+  up by name (the sanctioned read that needs no declaration), and analyst
+  sessions are started through the current session namespace when the
+  classic session service no longer creates them — so the provider, model
+  and reasoning-effort choice you make in the capture sheet, the re-analyze
+  popup and find-similar is the model the analyst actually runs on. If a
+  Host serves no model catalog at all, the board now says so in the console
+  once instead of hiding the choice in silence.
+
 ## 0.14.0 - 2026-12-14
 
 ### Added

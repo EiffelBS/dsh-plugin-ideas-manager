@@ -460,6 +460,20 @@ export declare function pickModelTarget(choices: readonly ModelChoice[], target:
  * while selection stays on `remote.session.selectModel`. When a half is
  * unavailable the picker hides or the launch keeps the session default; the
  * AI capture itself never depends on either.
+ *
+ * Two launch faces exist. The legacy client `sessions` service
+ * (create/scope/sessionOf) is preferred while a Host serves it complete.
+ * From Host 0.3 that service only retains and borrows sessions — creation,
+ * modelling and prompting moved to the `remote.session` namespace — so a
+ * complete remote face is the fallback, and a Host serving neither resolves
+ * no launcher (the manual Create stays, exactly as before).
+ *
+ * The remote namespaces are probed BY NAME (`ctx.get('remote.models')`):
+ * cordis refuses an uninjected property read, and this plugin deliberately
+ * does not inject `remote.models` — declaring it would keep the client from
+ * ever applying on a Host that predates the namespace. `ctx.get` is the
+ * sanctioned uninjected read; the tracked property read remains the second
+ * chance for contexts that expose the namespaces only as properties.
  */
 export declare function resolveSessionLauncher(ctx: LauncherClientContext, reveal?: SessionReveal): SessionLauncher | undefined;
 export {};

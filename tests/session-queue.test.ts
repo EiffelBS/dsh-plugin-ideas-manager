@@ -688,6 +688,147 @@ describe('resolveSessionLauncher', () => {
       model: { provider: 'p1', model: 'm1', label: 'P · M' },
     })).rejects.toThrow(/session-face-unavailable/)
   })
+
+  it('reads the catalog BY NAME when the remote property read is refused (uninjected remote.models)', async () => {
+    // The regression this pins: on a real cordis context, reading
+    // `ctx.remote.models` without an inject declaration THROWS, so a
+    // property-only probe resolved to "no catalog" and the model picker
+    // stayed hidden in the capture sheet and the re-analyze popup alike.
+    // `ctx.get('remote.models')` is the sanctioned uninjected read — the
+    // fake below is get-shaped on purpose, like a real context, and its
+    // `remote` property refuses exactly the way cordis does.
+    const controller = {
+      create: async (): Promise<string> => 's',
+      scope: () => ({}),
+      sessionOf: () => undefined,
+    }
+    const ctx = {
+      get: (name: string): unknown => {
+        if (name === 'sessions') return controller
+        if (name === 'remote.models') {
+          return {
+            catalog: async () => ({
+              ok: true,
+              value: { groups: [{ id: 'p1', name: 'Provider One', models: [{ id: 'm1', name: 'Model A' }] }] },
+            }),
+          }
+        }
+        return undefined
+      },
+    }
+    Object.defineProperty(ctx, 'remote', {
+      get: () => { throw new Error('cannot get property "remote.models" without inject') },
+    })
+    const launcher = resolveSessionLauncher(ctx) as SessionLauncher
+    expect(await launcher.listModels()).toEqual([
+      { provider: 'p1', model: 'm1', label: 'Provider One · Model A' },
+    ])
+  })
+
+  it('launches through remote.session when the sessions service cannot create (Host >= 0.3 face)', async () => {
+    // From Host 0.3 the client `sessions` service retains and borrows
+    // sessions but creates none: creation, modelling and prompting live on
+    // the `remote.session` namespace. The launcher must resolve there, carry
+    // the picked model AND its reasoning effort to selectModel, and queue
+    // the prompt — in that order.
+    const calls: string[] = []
+    const seen: {
+      create?: { workspaceId?: string }
+      select?: { sessionId: string; provider: string; model: string; reasoningEffort?: string }
+      prompt?: { requestId: string; sessionId: string; mode: string; content: readonly { type: string; text: string }[] }
+    } = {}
+    const remoteSession = {
+      create: async (request: { workspaceId?: string }) => {
+        calls.push('create')
+        seen.create = request
+        return { ok: true, value: { sessionId: 's-remote' } }
+      },
+      selectModel: async (sel: { sessionId: string; provider: string; model: string; reasoningEffort?: string }) => {
+        calls.push('selectModel')
+        seen.select = sel
+        return { ok: true, value: { selected: sel } }
+      },
+      prompt: async (request: { requestId: string; sessionId: string; mode: string; content: readonly { type: string; text: string }[] }) => {
+        calls.push('prompt')
+        seen.prompt = request
+        return { ok: true, value: { accepted: true } }
+      },
+    }
+    const ctx = {
+      get: (name: string): unknown => {
+        if (name === 'sessions') return { scope: () => undefined, binding: () => undefined }
+        if (name === 'remote.session') return remoteSession
+        if (name === 'remote.models') {
+          return {
+            catalog: async () => ({
+              ok: true,
+              value: { groups: [{ id: 'p1', name: 'Provider One', models: [{ id: 'm1', name: 'Model A' }] }] },
+            }),
+          }
+        }
+        return undefined
+      },
+    }
+    const launcher = resolveSessionLauncher(ctx) as SessionLauncher
+    expect(launcher).toBeDefined()
+    expect(await launcher.listModels()).toEqual([
+      { provider: 'p1', model: 'm1', label: 'Provider One · Model A' },
+    ])
+    const result = await launcher.launchReanalyze({
+      workspaceId: 'ws-9',
+      workspaceTitle: 'Alpha',
+      ideaId: 'idea-42',
+      title: 'T',
+      status: 'open',
+      tags: [],
+      model: { provider: 'p1', model: 'm1', label: 'Provider One · Model A', reasoningEffort: 'low' },
+    })
+    expect(result).toEqual({ accepted: true })
+    expect(calls).toEqual(['create', 'selectModel', 'prompt'])
+    expect(seen.create).toEqual({ workspaceId: 'ws-9' })
+    expect(seen.select).toEqual({ sessionId: 's-remote', provider: 'p1', model: 'm1', reasoningEffort: 'low' })
+    expect(seen.prompt?.sessionId).toBe('s-remote')
+    expect(seen.prompt?.mode).toBe('queue')
+    expect(seen.prompt?.requestId).toMatch(/^ideas-/)
+    expect(seen.prompt?.content[0]?.text).toContain('idea-42')
+  })
+
+  it('still prompts through remote.session when its selectModel refuses the model', async () => {
+    const prompted: string[] = []
+    const remoteSession = {
+      create: async () => ({ ok: true, value: { sessionId: 's-remote' } }),
+      selectModel: async () => ({ ok: false, error: { code: 'session/model-unavailable' } }),
+      prompt: async (request: { sessionId: string }) => {
+        prompted.push(request.sessionId)
+        return { ok: true, value: { accepted: true } }
+      },
+    }
+    const ctx = {
+      get: (name: string): unknown => {
+        if (name === 'sessions') return { scope: () => undefined, binding: () => undefined }
+        if (name === 'remote.session') return remoteSession
+        return undefined
+      },
+    }
+    const launcher = resolveSessionLauncher(ctx) as SessionLauncher
+    const result = await launcher.launch({
+      workspaceId: 'w', workspaceTitle: 'T', title: 'x', body: '', tags: [],
+      model: { provider: 'p1', model: 'm1', label: 'P · M' },
+    })
+    expect(result).toEqual({ accepted: true })
+    expect(prompted).toEqual(['s-remote'])
+  })
+
+  it('resolves no launcher when neither face can create and prompt', () => {
+    const ctx = {
+      get: (name: string): unknown => {
+        if (name === 'sessions') return { scope: () => undefined, binding: () => undefined }
+        if (name === 'remote.session') return { selectModel: async () => ({ ok: true, value: { selected: {} } }) }
+        return undefined
+      },
+    }
+    expect(resolveSessionLauncher(ctx)).toBeUndefined()
+  })
 })
 
 describe('currentSessionSelectionOf', () => {
