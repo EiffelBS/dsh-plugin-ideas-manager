@@ -3043,16 +3043,6 @@ export function IdeasBoard({ client }: { client: IdeasClient }) {
                               >
                                 <IdeaTitle ideaNumber={idea.ideaNumber} title={idea.title} />
                               </div>
-                              {/* Shared with the Priorities and Delivered rows:
-                                  one place owns the run-state tags,
-                                  so a row can never disagree with a card. */}
-                              <RunStateBadges
-                                idea={idea}
-                                client={client}
-                                parentNumber={parentNumberOf}
-                                staleAfterDays={cfg.staleAfterDays}
-                                now={renderedAt}
-                              />
                               <div
                                 className={classes.cardGrip}
                                 draggable={!client.pending}
@@ -3083,6 +3073,23 @@ export function IdeasBoard({ client }: { client: IdeasClient }) {
                               >
                                 <span aria-hidden="true">⠿</span>
                               </div>
+                            </div>
+                            {/* Shared with the Priorities and Delivered rows:
+                                one place owns the run-state tags, so a row can
+                                never disagree with a card. On a card the tags
+                                get a wrapping row of their own under the title:
+                                sharing the title's flex row let the review
+                                badge and the session link squeeze the title
+                                down to one character per line in a narrow
+                                column. */}
+                            <div className={classes.cardBadges}>
+                              <RunStateBadges
+                                idea={idea}
+                                client={client}
+                                parentNumber={parentNumberOf}
+                                staleAfterDays={cfg.staleAfterDays}
+                                now={renderedAt}
+                              />
                             </div>
                             {(workspaceId !== undefined || (idea.tags !== undefined && idea.tags.length > 0)) && (
                               <div className={classes.cardMeta}>

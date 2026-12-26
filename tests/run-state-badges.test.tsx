@@ -18,7 +18,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { IdeasBoard } from '../src/client/board-view.tsx'
 import { IdeasClient } from '../src/client/ideas-client.ts'
 import type { IdeasHostTransport } from '../src/client/host-api.ts'
-import { classes } from '../src/client/style.ts'
+import { classes, CSS_TEXT } from '../src/client/style.ts'
 import { t } from '../src/client/locales.ts'
 import {
   IDEAS_SCHEMA_VERSION,
@@ -262,9 +262,8 @@ describe('run-state tags on the Priorities rows', () => {
     // A live acceptance run reported the "Running" tag as MISSING from a
     // Priorities row that was showing it: it sat in the meta line between the
     // topic tags and the value/effort badges, where a quiet pill reads as one
-    // more topic label. The Overview card header is the reference placement -
-    // the title is `flex: 1 1 0`, so the badges land in its top-right corner -
-    // and the rows now match it.
+    // more topic label. Both list tabs now give the state tags a dedicated
+    // slot beside the content, never inside the meta line.
     await renderBoard()
     await openTab(1)
     const slots = [
@@ -344,6 +343,53 @@ describe('run-state tags on the Delivered rows', () => {
     await renderBoard()
     await openTab(2)
     expect(host.querySelector('[data-dsh-ideas-delivered] .dsh-ideas-delivered-badge')).toBeNull()
+  })
+})
+
+describe('Overview card title row breathing room', () => {
+  it('keeps state badges out of the title flex row, in their own wrapping row', async () => {
+    // A live review card with the review badge AND the "open session" link
+    // used to squeeze the title between them: `flex: 1 1 0` collapsed to a
+    // few pixels and every character wrapped onto its own line. The tags now
+    // sit on a row below the title, which keeps the whole title width, and
+    // that row wraps among its own badges instead of taking the title's room.
+    await renderBoard()
+    const gate = host.querySelector('[data-dsh-idea-id="gate"]') as HTMLElement | null
+    expect(gate, 'under-review fixture card missing').not.toBeNull()
+    const header = gate?.querySelector(`.${classes.cardHeader}`)
+    const badges = gate?.querySelector(`.${classes.cardBadges}`)
+    expect(header).not.toBeNull()
+    expect(badges).not.toBeNull()
+    expect(badges?.querySelector(`.${classes.reviewBadge}`)).not.toBeNull()
+    expect(header?.querySelector(`.${classes.reviewBadge}`)).toBeNull()
+    expect(header?.querySelector(`.${classes.cardTitle}`)).not.toBeNull()
+    expect(header?.querySelector(`.${classes.cardGrip}`)).not.toBeNull()
+    // The badge row is a sibling of the header inside the card, not a child
+    // of the title row.
+    expect(badges?.parentElement).toBe(header?.parentElement)
+    const badgeBlock = CSS_TEXT.match(/\.dsh-ideas-card-badges\s*\{([^}]*)\}/)?.[1] ?? ''
+    expect(badgeBlock).toContain('flex-wrap: wrap')
+  })
+
+  it('hides the empty badge row on a card with no state tags', async () => {
+    // The fixture's timestamps are old enough to earn the Stale badge; switch
+    // the stale threshold off so `plain` really carries no state tag at all.
+    const transport = new StaticTransport(fixture())
+    transport.configView = {
+      available: true,
+      value: { ...IDEAS_SETTINGS_DEFAULTS, staleAfterDays: 0 },
+      revision: 1,
+    }
+    await renderBoard(transport)
+    const plain = host.querySelector('[data-dsh-idea-id="plain"]') as HTMLElement | null
+    const badges = plain?.querySelector(`.${classes.cardBadges}`)
+    expect(badges).not.toBeNull()
+    // React may leave empty comment nodes behind a fragment; CSS :empty still
+    // matches those, so assert there is no element and no visible text.
+    expect(badges?.innerHTML).toBe('')
+    expect(badges?.textContent).toBe('')
+    const badgeBlock = CSS_TEXT.match(/\.dsh-ideas-card-badges:empty\s*\{([^}]*)\}/)?.[1] ?? ''
+    expect(badgeBlock).toContain('display: none')
   })
 })
 

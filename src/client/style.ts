@@ -592,6 +592,25 @@ body[data-ds-dark-theme] .dsh-ideas-card {
   min-width: 0;
 }
 
+/* State badges on a card (run state, review gate, delivery, stale, follow-up)
+   live on their own row UNDER the title. They used to share the title's flex
+   row: with the review badge and the "open session" link both present, the
+   title's flex basis collapsed to a few pixels and every character wrapped
+   onto its own line in a narrow column. The title row now holds only the
+   select box, the title and the drag grip; the badges wrap among themselves. */
+.dsh-ideas-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  min-width: 0;
+}
+
+.dsh-ideas-card-badges:empty {
+  display: none;
+}
+
 /* Stable idea number shown before the card title (#N). Muted so the number
    reads as a reference key, never as part of the title. */
 .dsh-ideas-card-number {
@@ -3338,6 +3357,7 @@ export const classes = {
   empty: 'dsh-ideas-empty',
   card: 'dsh-ideas-card',
   cardHeader: 'dsh-ideas-card-header',
+  cardBadges: 'dsh-ideas-card-badges',
   cardTitle: 'dsh-ideas-card-title',
   cardNumber: 'dsh-ideas-card-number',
   cardGrip: 'dsh-ideas-card-grip',

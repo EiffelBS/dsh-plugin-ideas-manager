@@ -6,6 +6,16 @@ end-to-end API contract lives in [`SKILL.md`](SKILL.md).
 
 Versions before 0.3.0 predate this file.
 
+## 0.14.3 - 2026-12-26
+
+### Fixed
+
+- **Card titles stay readable when state badges appear.** On a narrow column,
+  a card in review with its status badges and its "Open session" link used to
+  squeeze the title until it wrapped one character per line. The badges now
+  sit on their own row under the title and wrap among themselves, so the
+  title keeps the full width of the card.
+
 ## 0.14.2 - 2026-12-26
 
 ### Fixed
