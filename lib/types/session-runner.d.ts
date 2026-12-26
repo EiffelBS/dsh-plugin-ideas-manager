@@ -163,7 +163,10 @@ export declare class SessionRunner {
      * the projection watermark:
      *  1. `session/projections` — a non-activating read whose `asOfSeq` is the
      *     session's last committed event sequence;
-     *  2. `session/page` at that sequence, one bounded window of the tail.
+     *  2. `session/events` at that sequence, one bounded window of the tail.
+     *     DSH 0.4.0-rc.1 removed the older `session/page` endpoint, so the
+     *     reader probes the current name first and falls back to `page` only
+     *     when the Host refuses `events` (a Host that predates the rename).
      *
      * Deliberately two steps and not a follow stream: a harvest must not hold a
      * live subscription open on the settle path of a run that already finished.

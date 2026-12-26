@@ -868,12 +868,13 @@ async function launchAnalystViaRemote(
  * complete remote face is the fallback, and a Host serving neither resolves
  * no launcher (the manual Create stays, exactly as before).
  *
- * The remote namespaces are probed BY NAME (`ctx.get('remote.models')`):
- * cordis refuses an uninjected property read, and this plugin deliberately
- * does not inject `remote.models` — declaring it would keep the client from
- * ever applying on a Host that predates the namespace. `ctx.get` is the
- * sanctioned uninjected read; the tracked property read remains the second
- * chance for contexts that expose the namespaces only as properties.
+ * The remote namespaces are probed BY NAME (colon-first `ctx.get('remote:models')`,
+ * legacy `ctx.get('remote.models')`): cordis refuses an uninjected property
+ * read, and this plugin deliberately does not inject `remote.models` —
+ * declaring it would keep the client from ever applying on a Host that
+ * predates the namespace. `ctx.get` is the sanctioned uninjected read; the
+ * tracked property read remains the second chance for contexts that expose
+ * the namespaces only as properties.
  */
 export function resolveSessionLauncher(ctx: LauncherClientContext, reveal?: SessionReveal): SessionLauncher | undefined {
   try {
@@ -917,12 +918,26 @@ export function resolveSessionLauncher(ctx: LauncherClientContext, reveal?: Sess
     // with the legacy combined face (the `sessions` service itself, then
     // `remote.session`) as the fallback for older Hosts. Each namespace is
     // read as a tracked property first (the injected `remote.session`), then
-    // BY NAME through `ctx.get` — the read that needs no inject declaration
-    // and so reaches `remote.models` on a Host that serves it. Both reads are
-    // defensive: a missing half only hides the picker or keeps the session
-    // default, it never disables the AI capture itself. Methods are called on
-    // their own face object, never detached: the generated Remote clients may
-    // rely on their receiver.
+    // BY NAME through `ctx.get` — colon key first (`remote:models`, the cordis
+    // associated service key from 0.4.0-rc.1), then the legacy dot key — the
+    // read that needs no inject declaration and so reaches `remote.models` on
+    // a Host that serves it. Both reads are defensive: a missing half only
+    // hides the picker or keeps the session default, it never disables the AI
+    // capture itself. Methods are called on their own face object, never
+    // detached: the generated Remote clients may rely on their receiver.
+    // Cordis associated service keys moved from `.` to `:` in DSH 0.4.0-rc.1
+    // (`remote:session`, `remote:models`); the dot spelling is still served
+    // silently for now but is on its way out, while older Hosts know only the
+    // dot name. Probe the colon key FIRST, then the legacy dot key — each by
+    // name, because reading `ctx.remote.models` without an inject declaration
+    // throws and `remote.models` is deliberately not injected.
+    const byNameFirst = (names: readonly string[]): unknown => {
+      for (const name of names) {
+        const service = getService(name)
+        if (typeof service === 'object' && service !== null) return service
+      }
+      return undefined
+    }
     let remoteSession: (Partial<DshSessionsController> & DshRemoteSessionFace) | undefined
     let remoteModels: DshModelsRemote | undefined
     try {
@@ -931,10 +946,8 @@ export function resolveSessionLauncher(ctx: LauncherClientContext, reveal?: Sess
       remoteSession = undefined
     }
     if (remoteSession === undefined) {
-      const byName = getService('remote.session')
-      if (typeof byName === 'object' && byName !== null) {
-        remoteSession = byName as Partial<DshSessionsController> & DshRemoteSessionFace
-      }
+      remoteSession = byNameFirst(['remote:session', 'remote.session']) as
+        (Partial<DshSessionsController> & DshRemoteSessionFace) | undefined
     }
     try {
       remoteModels = (ctx as LauncherClientContext).remote?.models
@@ -942,10 +955,7 @@ export function resolveSessionLauncher(ctx: LauncherClientContext, reveal?: Sess
       remoteModels = undefined
     }
     if (remoteModels === undefined) {
-      const byName = getService('remote.models')
-      if (typeof byName === 'object' && byName !== null) {
-        remoteModels = byName as DshModelsRemote
-      }
+      remoteModels = byNameFirst(['remote:models', 'remote.models']) as DshModelsRemote | undefined
     }
     const remoteFace = remoteSession !== undefined
       && typeof remoteSession.create === 'function'

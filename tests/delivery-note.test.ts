@@ -40,7 +40,7 @@ function freshDir(): string {
   return dir
 }
 
-/** One `session/page` record carrying an assistant message with the given text. */
+/** One session history record carrying an assistant message with the given text. */
 function assistantRecord(text: string, seq: number): unknown {
   return {
     type: 'event',
@@ -58,8 +58,10 @@ function userRecord(seq: number): unknown {
 
 /**
  * Scripted gateway: answers `session/list` with a roster, `session/projections`
- * with a cursor and `session/page` with a fixed record list. A `failure` entry
- * makes that method reject the way an unavailable runtime would.
+ * with a cursor and `session/events` with a fixed record list. A `failure`
+ * entry makes that method reject the way an unavailable runtime would.
+ * `legacyEvents` models a Host that predates `session/events`: it refuses the
+ * current name and serves the removed `session/page` instead.
  */
 class FakeGateway implements HostSessionGateway {
   calls: string[] = []
@@ -67,6 +69,7 @@ class FakeGateway implements HostSessionGateway {
   records: unknown[] = []
   asOfSeq = 3
   failure = new Map<string, unknown>()
+  legacyEvents = false
 
   async invoke(request: { namespace: string; method: string; args?: unknown }): Promise<unknown> {
     const key = `${request.namespace}.${request.method}`
@@ -74,7 +77,14 @@ class FakeGateway implements HostSessionGateway {
     if (this.failure.has(key)) throw this.failure.get(key)
     if (key === 'session.list') return { items: this.roster }
     if (key === 'session.projections') return { asOfSeq: this.asOfSeq }
-    if (key === 'session.page') return { records: this.records, hasMore: false }
+    if (key === 'session.events') {
+      if (this.legacyEvents) throw new Error('unknown method session/events')
+      return { records: this.records, hasMore: false }
+    }
+    if (key === 'session.page') {
+      if (!this.legacyEvents) throw new Error('unknown method session/page')
+      return { records: this.records, hasMore: false }
+    }
     return { sessionId: 'session-1' }
   }
 }
@@ -227,8 +237,39 @@ describe('delivery note on a settled direct run', () => {
     expect(settled?.status).toBe('underReview')
     expect(settled?.deliveryNote).toBe('Done: the delivery note lands on the review gate.')
     // The harvest reads the journal through the same session namespace the
-    // backend already speaks, and pages BACKWARDS from the projection cursor.
+    // backend already speaks, and pages BACKWARDS from the projection cursor
+    // through the current `session/events` name (the removed `session/page`
+    // is never called on a Host that serves it).
     expect(gateway.calls).toContain('projections')
+    expect(gateway.calls).toContain('events')
+    expect(gateway.calls).not.toContain('page')
+    service.dispose()
+  })
+
+  it('falls back to session/page on a Host that predates session/events', async () => {
+    const gateway = new FakeGateway()
+    gateway.legacyEvents = true
+    gateway.roster = [{ sessionId: 'session-1', running: true }]
+    gateway.records = [
+      assistantRecord('Older Host: the note still lands.', 2),
+    ]
+    const service = new IdeasHostService({
+      dir: freshDir(),
+      autoMirror: false,
+      sessions: new SessionRunner(gateway),
+    })
+    service.apply('create-1', { kind: 'create', id: 'idea-1', input: { title: 'T', body: 'B', workspaceId: 'ws-1' } })
+    await service.launchIdea('idea-1')
+
+    gateway.roster = [{ sessionId: 'session-1', running: false }]
+    await service.pollRunTransitions()
+    await drain()
+
+    const settled = service.snapshot().ideas[0]
+    expect(settled?.runStatus).toBe('done')
+    expect(settled?.status).toBe('underReview')
+    expect(settled?.deliveryNote).toBe('Older Host: the note still lands.')
+    expect(gateway.calls).toContain('events')
     expect(gateway.calls).toContain('page')
     service.dispose()
   })

@@ -348,7 +348,10 @@ export class SessionRunner {
    * the projection watermark:
    *  1. `session/projections` — a non-activating read whose `asOfSeq` is the
    *     session's last committed event sequence;
-   *  2. `session/page` at that sequence, one bounded window of the tail.
+   *  2. `session/events` at that sequence, one bounded window of the tail.
+   *     DSH 0.4.0-rc.1 removed the older `session/page` endpoint, so the
+   *     reader probes the current name first and falls back to `page` only
+   *     when the Host refuses `events` (a Host that predates the rename).
    *
    * Deliberately two steps and not a follow stream: a harvest must not hold a
    * live subscription open on the settle path of a run that already finished.
@@ -367,11 +370,26 @@ export class SessionRunner {
     // A null baseline means "no such session"; anything below zero means the
     // log is empty. Both are "nothing was said".
     if (typeof asOfSeq !== 'number' || !Number.isSafeInteger(asOfSeq) || asOfSeq < 0) return undefined
-    const page = await this.invoke<{ records?: unknown }>('session', 'page', {
+    const request = {
       address: { kind: 'session', sessionId },
       throughSeq: asOfSeq,
       maxMessages: DELIVERY_NOTE_PAGE_MESSAGES,
-    })
+    }
+    let page: { records?: unknown } | undefined
+    try {
+      // Current Hosts serve the history here; `session/page` was removed in
+      // DSH 0.4.0-rc.1, where this is the only working name.
+      page = await this.invoke<{ records?: unknown }>('session', 'events', request)
+    } catch (eventsError) {
+      try {
+        // Older Hosts predate `session/events` and still serve `page`.
+        page = await this.invoke<{ records?: unknown }>('session', 'page', request)
+      } catch {
+        // Report the current endpoint's refusal: it is the one that says what
+        // actually went wrong, rather than the legacy name's absence.
+        throw eventsError
+      }
+    }
     return deliveryNoteOfRecords(Array.isArray(page?.records) ? page.records : undefined)
   }
 }

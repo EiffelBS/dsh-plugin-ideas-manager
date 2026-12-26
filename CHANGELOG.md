@@ -6,6 +6,21 @@ end-to-end API contract lives in [`SKILL.md`](SKILL.md).
 
 Versions before 0.3.0 predate this file.
 
+## 0.14.2 - 2026-12-26
+
+### Fixed
+
+- **Delivery notes survive DSH 0.4.0-rc.1.** That release removes the session
+  history endpoint the note harvest used, so every finished direct run would
+  have logged a failure and left its review gate without a note. The harvest
+  now reads the current endpoint and keeps the old one only as a fallback for
+  older Hosts.
+- **The analyst model picker keeps working on DSH 0.4.0-rc.1.** That release
+  renames the remote model and session services. The launcher now looks them
+  up under the new names first and still accepts the old names, so the model
+  choice stays visible and is applied to the analyst session on both the
+  current and earlier Host releases.
+
 ## 0.14.1 - 2026-12-15
 
 ### Fixed

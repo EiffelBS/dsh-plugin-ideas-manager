@@ -468,12 +468,13 @@ export declare function pickModelTarget(choices: readonly ModelChoice[], target:
  * complete remote face is the fallback, and a Host serving neither resolves
  * no launcher (the manual Create stays, exactly as before).
  *
- * The remote namespaces are probed BY NAME (`ctx.get('remote.models')`):
- * cordis refuses an uninjected property read, and this plugin deliberately
- * does not inject `remote.models` — declaring it would keep the client from
- * ever applying on a Host that predates the namespace. `ctx.get` is the
- * sanctioned uninjected read; the tracked property read remains the second
- * chance for contexts that expose the namespaces only as properties.
+ * The remote namespaces are probed BY NAME (colon-first `ctx.get('remote:models')`,
+ * legacy `ctx.get('remote.models')`): cordis refuses an uninjected property
+ * read, and this plugin deliberately does not inject `remote.models` —
+ * declaring it would keep the client from ever applying on a Host that
+ * predates the namespace. `ctx.get` is the sanctioned uninjected read; the
+ * tracked property read remains the second chance for contexts that expose
+ * the namespaces only as properties.
  */
 export declare function resolveSessionLauncher(ctx: LauncherClientContext, reveal?: SessionReveal): SessionLauncher | undefined;
 export {};

@@ -93,7 +93,7 @@ class PeerAwareGateway {
     if (key === 'session.create') return { sessionId: 'session-1' }
     if (key === 'session.list') return { items: [{ sessionId: 'session-1', running: true }] }
     if (key === 'session.projections') return { asOfSeq: 3 }
-    if (key === 'session.page') return { records: [{ role: 'assistant', content: [{ type: 'text', text: 'done' }] }] }
+    if (key === 'session.events' || key === 'session.page') return { records: [{ role: 'assistant', content: [{ type: 'text', text: 'done' }] }] }
     return { ok: true }
   }
 
@@ -143,7 +143,7 @@ describe('SessionRunner peer naming', () => {
     await runner.readDeliveryNote(sessionId)
 
     // The endpoints, in the order this backend drives them.
-    expect(gateway.methods).toEqual(['list', 'create', 'rename', 'selectModel', 'prompt', 'list', 'projections', 'page'])
+    expect(gateway.methods).toEqual(['list', 'create', 'rename', 'selectModel', 'prompt', 'list', 'projections', 'events'])
     // The descriptor table: `session/list` is declared under `_request`, every
     // other method under `request`. The peer never replaces that key.
     for (const call of gateway.calls) {
@@ -162,8 +162,8 @@ describe('SessionRunner peer naming', () => {
     const prompted = gateway.callsOf('prompt')[0]
     expect(prompted?.fields.mode).toBe('queue')
     expect((prompted?.fields.content as Array<{ type?: string; text?: string }>)?.[0]?.text).toBe(runPromptOf(idea()))
-    const paged = gateway.callsOf('page')[0]
-    expect(paged?.fields.address).toEqual({ kind: 'session', sessionId: 'session-1' })
+    const history = gateway.callsOf('events')[0]
+    expect(history?.fields.address).toEqual({ kind: 'session', sessionId: 'session-1' })
     // ONE peer for the whole service, not one per call.
     expect(peersMade.length).toBe(1)
     expect(peersMade[0]?.principal).toBe('owner')

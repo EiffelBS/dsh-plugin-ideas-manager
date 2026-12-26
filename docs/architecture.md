@@ -267,8 +267,11 @@ on a UTF-8 boundary, `…` appended). Three decisions shape it:
   note" line — the board never fabricates one.
 - **Two RPCs, whichever backend.** `session/projections {sessionId}` returns
   `asOfSeq` (the last committed event seq = the page cursor, and the only honest
-  "now" for a page read), then `session/page {address, throughSeq: asOfSeq,
-  maxMessages: 24}`. A `null` baseline (session gone) is silence, not an error.
+  "now" for a page read), then `session/events {address, throughSeq: asOfSeq,
+  maxMessages: 24}` on current Hosts — DSH 0.4.0-rc.1 removed the older
+  `session/page`, which the reader still tries as a fallback for Hosts that
+  predate `events`; when both refuse, the `events` refusal is the one reported.
+  A `null` baseline (session gone) is silence, not an error.
   The direct backend already knows its `runSessionId`; the **card** backend has no
   session of its own and reads `executions[].sessionId` off the task-board snapshot
   the poll already fetched (`TaskBoardMirror.cardSessionOf`, zero extra requests).

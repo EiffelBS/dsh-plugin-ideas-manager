@@ -47,8 +47,8 @@ function assistantTextOf(message: unknown): string | undefined {
 }
 
 /**
- * The delivery note carried by one `session/page` record list: the text of the
- * LAST `assistant/message` event in it.
+ * The delivery note carried by one session history page record list (`session/events`,
+ * or `session/page` on older Hosts): the text of the LAST `assistant/message` event in it.
  *
  * The records arrive oldest-first, and "last" is the run's conclusion — an
  * earlier assistant message is a mid-run remark ("let me check the schema")

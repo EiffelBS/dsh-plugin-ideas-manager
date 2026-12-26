@@ -725,6 +725,68 @@ describe('resolveSessionLauncher', () => {
     ])
   })
 
+  it('probes the colon associated service keys first (DSH >= 0.4.0-rc.1)', async () => {
+    // Cordis 0.4.0-rc.1 renamed associated service keys from `.` to `:`
+    // (`remote:session`, `remote:models`). The legacy dot names still answer
+    // silently for now, but the colon names are the ones that survive. A Host
+    // that serves only the colon names must resolve both the catalog and the
+    // remote session face; when both spellings exist, the colon one wins.
+    const calls: string[] = []
+    const asked: string[] = []
+    const remoteSession = {
+      create: async () => {
+        calls.push('create')
+        return { ok: true, value: { sessionId: 's-colon' } }
+      },
+      prompt: async (request: { sessionId: string }) => {
+        calls.push(`prompt:${request.sessionId}`)
+        return { ok: true, value: { accepted: true } }
+      },
+    }
+    const ctx = {
+      get: (name: string): unknown => {
+        asked.push(name)
+        if (name === 'sessions') return { scope: () => undefined, binding: () => undefined }
+        if (name === 'remote:session') return remoteSession
+        if (name === 'remote:models') {
+          return {
+            catalog: async () => ({
+              ok: true,
+              value: { groups: [{ id: 'p1', name: 'Provider One', models: [{ id: 'm1', name: 'Model A' }] }] },
+            }),
+          }
+        }
+        // Legacy dot decoys: they must never be reached while the colon key answers.
+        if (name === 'remote.session') return { create: async () => ({ ok: true, value: { sessionId: 's-legacy' } }) }
+        if (name === 'remote.models') {
+          return {
+            catalog: async () => ({
+              ok: true,
+              value: { groups: [{ id: 'old', name: 'Legacy', models: [{ id: 'm-old', name: 'Old' }] }] },
+            }),
+          }
+        }
+        return undefined
+      },
+    }
+    Object.defineProperty(ctx, 'remote', {
+      get: () => { throw new Error('cannot get property "remote" without inject') },
+    })
+    const launcher = resolveSessionLauncher(ctx) as SessionLauncher
+    expect(await launcher.listModels()).toEqual([
+      { provider: 'p1', model: 'm1', label: 'Provider One · Model A' },
+    ])
+    const result = await launcher.launch({
+      workspaceId: 'ws-colon', workspaceTitle: 'T', title: 'x', body: '', tags: [],
+    })
+    expect(result).toEqual({ accepted: true })
+    expect(calls).toEqual(['create', 'prompt:s-colon'])
+    expect(asked).toContain('remote:models')
+    expect(asked).toContain('remote:session')
+    expect(asked).not.toContain('remote.models')
+    expect(asked).not.toContain('remote.session')
+  })
+
   it('launches through remote.session when the sessions service cannot create (Host >= 0.3 face)', async () => {
     // From Host 0.3 the client `sessions` service retains and borrows
     // sessions but creates none: creation, modelling and prompting live on
