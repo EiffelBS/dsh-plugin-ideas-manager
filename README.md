@@ -520,6 +520,10 @@ DSH's own **Plugins** page lists this plugin too, with the Ideas board name, a
 one-line description, its icon and a short guide — in English, French or
 Simplified Chinese; other languages fall back to English.
 
+On current DSH hosts the same settings page is available from the plugin's own
+page as well: open **Plugins → Ideas board**, then choose **Configure Ideas
+board** in the Components list. The page stays in the Settings modal too.
+
 On the **Display** tab:
 
 - **Visible tag-filter lines** (`tagRows`, 1–5, default 3): how many rows of

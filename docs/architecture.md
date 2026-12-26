@@ -2399,6 +2399,18 @@ survive a reload and cover agent writes.
   board illustration must ship because the detail reader resolves relative
   images beside the document. `tests/plugin-metadata.test.ts` pins all of it.
 
+The plugin's settings live in two declared places. `settings.section` keeps the
+Ideas board entry in the global Settings modal (and drives the gear there).
+Since DSH 0.4, `plugins.row.config` at key `dsh-plugin-ideas-manager#ui-ideas`
+is the explicit settings page of the plugin's own row: the Plugins page opens
+it from **Configure Ideas board**. Registering the row config is deliberate:
+without it the 0.4 plugin manager claims our `settings.section` entry
+automatically from the row's module name and shows the same page through the
+row anyway. The explicit seat does not depend on that heuristic, so the global
+Settings registration can later be dropped without losing the plugin-page
+settings. On Hosts that predate 0.4 the `plugins.row.config` slot is never
+declared; `slots.inject` waits and the Settings section keeps working.
+
 ## Performance
 
 `docs/perf-evaluation.md` holds the before/after numbers of the high-card-load

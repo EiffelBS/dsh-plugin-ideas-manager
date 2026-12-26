@@ -126,7 +126,7 @@ describe('registerIdeasSettingsSection', () => {
     }
   })
 
-  it('registers the section and its nav icon with clear options', () => {
+  it('registers the section, its nav icon and the explicit plugin-page row config', () => {
     const client = makeClient()
     const register = vi.fn((..._args: unknown[]) => () => {})
     const inject = vi.fn((_name: string, factory: () => unknown) => {
@@ -138,12 +138,15 @@ describe('registerIdeasSettingsSection', () => {
     })
     const slots: SettingsSlotsFace = { inject, register }
     const off = registerIdeasSettingsSection({ slots }, client)
-    expect(inject).toHaveBeenCalledTimes(2)
+    expect(inject).toHaveBeenCalledTimes(3)
     expect(inject.mock.calls[0]![0]).toBe('settings.section')
     // The nav glyph is a second, independent seat: a shell that declares the
     // section but not the icon (DSH 0.2.0) still gets the section.
     expect(inject.mock.calls[1]![0]).toBe('settings.section.icon')
-    expect(register).toHaveBeenCalledTimes(2)
+    // The plugin page seat is the third, independent seat: a Host without
+    // the Plugins page simply never declares this slot.
+    expect(inject.mock.calls[2]![0]).toBe('plugins.row.config')
+    expect(register).toHaveBeenCalledTimes(3)
     const [options, component] = register.mock.calls[0]! as unknown as [Record<string, unknown>, unknown]
     expect(options).toMatchObject({ name: 'settings.section', id: 'ideas', order: 60 })
     expect((options.label as () => string)()).toBe(t('settings.nav'))
@@ -151,6 +154,30 @@ describe('registerIdeasSettingsSection', () => {
     expect(typeof component).toBe('function')
     const [iconOptions] = register.mock.calls[1]! as unknown as [Record<string, unknown>, unknown]
     expect(iconOptions).toMatchObject({ name: 'settings.section.icon', id: 'ideas' })
+    const [rowOptions, rowComponent] = register.mock.calls[2]! as unknown as [Record<string, unknown>, unknown]
+    expect(rowOptions).toMatchObject({
+      name: 'plugins.row.config',
+      key: 'dsh-plugin-ideas-manager#ui-ideas',
+    })
+    expect((rowOptions.inject as () => { client: IdeasClient })()).toEqual({ client })
+    expect(rowComponent).toBe(IdeasSettingsSection)
+    expect(typeof off).toBe('function')
+    off()
+  })
+
+  it('keeps the Settings section on a Host that never declares plugins.row.config', () => {
+    // Old Hosts have no Plugins page slot: the registration must simply wait
+    // without taking the Settings section or its icon down with it.
+    const client = makeClient()
+    const register = vi.fn((..._args: unknown[]) => () => {})
+    const inject = vi.fn((name: string, factory: () => unknown) => {
+      if (name !== 'plugins.row.config') factory()
+      return () => {}
+    })
+    const off = registerIdeasSettingsSection({ slots: { inject, register } }, client)
+    expect(inject.mock.calls.map(call => call[0]))
+      .toEqual(['settings.section', 'settings.section.icon', 'plugins.row.config'])
+    expect(register).toHaveBeenCalledTimes(2)
     expect(typeof off).toBe('function')
     off()
   })

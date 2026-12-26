@@ -6,6 +6,16 @@ end-to-end API contract lives in [`SKILL.md`](SKILL.md).
 
 Versions before 0.3.0 predate this file.
 
+## 0.14.4 - 2026-12-26
+
+### Changed
+
+- **The settings page now has a declared home on the plugin's own page.**
+  On DSH 0.4 the Ideas board page in **Plugins** opens its settings from
+  **Configure Ideas board** under Components. The page is still listed in the
+  global Settings window as before; this keeps the plugin's settings reachable
+  from its own page if that window's layout changes.
+
 ## 0.14.3 - 2026-12-26
 
 ### Fixed

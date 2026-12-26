@@ -593,6 +593,7 @@ export function registerIdeasSettingsSection(ctx: unknown, client: IdeasClient):
   const offShortcut = configureSettingsShortcut(() => readSettingsShortcutAria(ctx))
   let offSection: (() => void) | undefined
   let offIcon: (() => void) | undefined
+  let offRow: (() => void) | undefined
   try {
     // The extraction itself is inside the try: an undeclared cordis service
     // getter THROWS ("cannot get property without inject") instead of
@@ -618,6 +619,24 @@ export function registerIdeasSettingsSection(ctx: unknown, client: IdeasClient):
         name: 'settings.section.icon',
         id: 'ideas',
       }, IdeasSettingsIcon))
+      // The plugin page's own settings page (DSH >= 0.4.0-rc.1). The slot
+      // exists only while that page is available, so an older Host (or a
+      // profile without the Plugins page) simply never calls the factory
+      // above. Registering the row config explicitly keeps the plugin page
+      // working if the global Settings surface ever goes away; it also
+      // replaces the plugin manager's automatic claim of the `settings.section`
+      // entry above, which would otherwise show the same page twice on one
+      // row. The key is the bundle package name plus the row id declared in
+      // cordis.patch.yml (`ui-ideas`).
+      try {
+        offRow = slots.inject('plugins.row.config', () => slots.register({
+          name: 'plugins.row.config',
+          key: 'dsh-plugin-ideas-manager#ui-ideas',
+          inject: () => ({ client }),
+        }, IdeasSettingsSection))
+      } catch (error) {
+        console.error('[dsh-plugin-ideas-manager] plugin page settings registration failed', error)
+      }
     }
   } catch (error) {
     // A shell whose contract moved must not take the GUI down.
@@ -627,6 +646,7 @@ export function registerIdeasSettingsSection(ctx: unknown, client: IdeasClient):
     offStyle()
     offSection?.()
     offIcon?.()
+    offRow?.()
     offShortcut()
   }
 }
